@@ -139,3 +139,5 @@ async function installAppUpdate() {
 updateCheckBtn.addEventListener('click', () => checkForAppUpdate());
 updateInstallBtn.addEventListener('click', installAppUpdate);
 window.setTimeout(() => checkForAppUpdate({ silent: true, automatic: true }), 2500);
+// Check for newly published releases while the app remains open.
+window.setInterval(() => checkForAppUpdate({ silent: true, automatic: true }), 15 * 60 * 1000);
