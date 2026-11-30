@@ -1,0 +1,151 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const hostOf = (url) => new URL(url).hostname;
+
+export function validateConfig(cfg) {
+  if (!Array.isArray(cfg.branches) || cfg.branches.length !== 4) throw Error('branches 항목이 정확히 4개여야 합니다.');
+  if (new Set(cfg.branches.map(x => x.name)).size !== 4) throw Error('브랜치 이름이 중복되었습니다.');
+  if (!cfg.selectors?.projectNewChat || !cfg.selectors?.composer || !cfg.selectors?.sendButton || !cfg.selectors?.assistantMessage) throw Error('필수 selectors 설정이 없습니다.');
+  if (!Number.isInteger(cfg.maxMessagesPerChat) || cfg.maxMessagesPerChat < 2) throw Error('maxMessagesPerChat은 최소 2입니다.');
+  if (!Number.isInteger(cfg.maxTurnsPerBranch) || cfg.maxTurnsPerBranch < 0) throw Error('maxTurnsPerBranch는 0 이상 정수입니다.');
+  const hosts = cfg.allowedHosts ?? ['chatgpt.com'];
+  for (const branch of cfg.branches) {
+    if (!branch.projectUrl || branch.projectUrl.includes('REPLACE_ME')) throw Error(`${branch.name}: 실제 프로젝트 URL을 입력하세요.`);
+    const url = new URL(branch.projectUrl);
+    if (!['https:', 'http:'].includes(url.protocol) || !hosts.includes(url.hostname)) throw Error(`${branch.name}: 허용되지 않은 프로젝트 URL입니다.`);
+    if (!branch.followupMessage || !branch.handoffMessage) throw Error(`${branch.name}: 지시문이 없습니다.`);
+  }
+}
+
+export class FileState {
+  constructor(filename) {
+    this.filename = filename;
+    this.data = fs.existsSync(filename) ? JSON.parse(fs.readFileSync(filename, 'utf8')) : {};
+  }
+  get(name) { return this.data[name] ||= { url: null, messages: 0, phase: 'intro', paused: false, pending: null }; }
+  save() {
+    fs.mkdirSync(path.dirname(this.filename), { recursive: true });
+    const tmp = `${this.filename}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, this.filename);
+  }
+}
+
+function validateHost(url, cfg) {
+  if (!(cfg.allowedHosts ?? ['chatgpt.com']).includes(hostOf(url))) throw Error(`예상하지 못한 페이지로 이동했습니다: ${url}`);
+}
+
+export class SessionRunner {
+  constructor({ cfg, context, state, log = console.log, sleepFn = sleep, now = Date.now }) {
+    this.cfg = cfg; this.context = context; this.state = state;
+    this.log = log; this.sleep = sleepFn; this.now = now;
+    this.stopping = false;
+  }
+  say(branch, message) { this.log(`[${branch.name}] ${message}`); }
+  async composer(page) {
+    const editor = page.locator(this.cfg.selectors.composer).first();
+    await editor.waitFor({ state: 'visible', timeout: 30000 });
+    return editor;
+  }
+  async openNewChat(page, branch) {
+    await page.goto(branch.projectUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    validateHost(page.url(), this.cfg);
+    // Never use the global New Chat button. Only a verified project-scoped selector is accepted.
+    const button = page.locator(this.cfg.selectors.projectNewChat).first();
+    await button.waitFor({ state: 'visible', timeout: 15000 });
+    await button.click();
+    await this.composer(page);
+    validateHost(page.url(), this.cfg);
+    this.say(branch, '프로젝트 전용 새 채팅 열기');
+  }
+  async waitReply(page, beforeCount, beforeLast, branch) {
+    const { selectors: s } = this.cfg;
+    const deadline = this.now() + this.cfg.responseTimeoutMs;
+    let current = '', changedSince = 0, seenChange = false;
+    while (!this.stopping && this.now() < deadline) {
+      await this.sleep(this.cfg.pollMs);
+      validateHost(page.url(), this.cfg);
+      const count = await page.locator(s.assistantMessage).count();
+      if (!count) continue;
+      const last = (await page.locator(s.assistantMessage).last().innerText().catch(() => '')).trim();
+      const newAnswer = count > beforeCount || (last && last !== beforeLast);
+      if (!newAnswer || !last) continue;
+      const generating = s.stopButton ? await page.locator(s.stopButton).first().isVisible().catch(() => false) : false;
+      if (last !== current) { current = last; changedSince = this.now(); seenChange = true; }
+      if (!generating && seenChange && this.now() - changedSince >= this.cfg.stableMs) {
+        this.say(branch, `답변 완료 감지 (${last.length}자)`);
+        return last;
+      }
+    }
+    throw Error('답변 완료가 확인되지 않았습니다. 중복 전송 방지를 위해 이 세션을 정지합니다.');
+  }
+  async dispatch(page, branch, record, message) {
+    const s = this.cfg.selectors;
+    const messages = page.locator(s.assistantMessage);
+    const beforeCount = await messages.count();
+    const beforeLast = beforeCount ? (await messages.last().innerText().catch(() => '')).trim() : '';
+    // An interruption between saving pending and clicking Send is ambiguous: fail closed on restart.
+    record.pending = { phase: record.phase, startedAt: new Date().toISOString() };
+    this.state.save();
+    const editor = await this.composer(page);
+    await editor.fill(message);
+    const send = page.locator(s.sendButton).first();
+    await send.waitFor({ state: 'visible', timeout: 15000 });
+    await send.click();
+    record.url = page.url();
+    validateHost(record.url, this.cfg);
+    this.state.save();
+    this.say(branch, `${record.phase} 지시 전송`);
+    const reply = await this.waitReply(page, beforeCount, beforeLast, branch);
+    record.url = page.url();
+    record.messages += 1;
+    record.phase = record.phase === 'intro' ? 'handoff' : 'followup';
+    record.pending = null;
+    record.lastSuccess = new Date().toISOString();
+    record.lastReplyLength = reply.length;
+    this.state.save();
+  }
+  async runBranch(branch) {
+    const record = this.state.get(branch.name);
+    if (record.paused || record.pending) {
+      this.say(branch, '일시 정지/미확인 전송 상태 — 재전송하지 않음');
+      return;
+    }
+    if (this.cfg.dryRun) {
+      this.say(branch, `DRY RUN: ${record.url ? '기존 채팅' : '프로젝트 내 새 채팅'} / 자동 전송 없음`);
+      return;
+    }
+    const page = await this.context.newPage();
+    let turn = 0;
+    try {
+      while (!this.stopping && (this.cfg.maxTurnsPerBranch === 0 || turn < this.cfg.maxTurnsPerBranch)) {
+        if (!record.url || record.messages >= this.cfg.maxMessagesPerChat) {
+          await this.openNewChat(page, branch);
+          record.url = page.url();
+          record.messages = 0;
+          record.phase = 'intro';
+          this.state.save();
+        } else {
+          await page.goto(record.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+          validateHost(page.url(), this.cfg);
+          await this.composer(page);
+        }
+        const message = record.phase === 'intro' ? (branch.introMessage || branch.name)
+          : record.phase === 'handoff' ? branch.handoffMessage : branch.followupMessage;
+        await this.dispatch(page, branch, record, message);
+        turn++;
+        if (!this.stopping && this.cfg.betweenMessagesMs) await this.sleep(this.cfg.betweenMessagesMs);
+      }
+    } catch (err) {
+      record.paused = true;
+      record.error = String(err.message || err);
+      this.state.save();
+      this.say(branch, `정지: ${record.error}`);
+    } finally {
+      await page.close();
+    }
+  }
+  async run() { await Promise.all(this.cfg.branches.map(branch => this.runBranch(branch))); }
+}
