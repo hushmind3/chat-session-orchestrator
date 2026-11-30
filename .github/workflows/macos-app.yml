@@ -113,3 +113,7 @@ jobs:
               --notes-file release-notes.md
           fi
           gh release view "$TAG" --json url,assets
+          # Remove an incorrectly attached v0.3.3 file from the old v0.3.2 release.
+          if [ "$TAG" = 'v0.3.3' ]; then
+            gh release delete-asset v0.3.2 Chat.Session.Orchestrator_0.3.3_aarch64.dmg --yes || true
+          fi
