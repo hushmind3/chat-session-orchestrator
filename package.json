@@ -1,6 +1,6 @@
 {
   "name": "chat-session-orchestrator",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Four concurrent ChatGPT Project session workers with Playwright",
   "type": "module",
   "engines": {
@@ -8,8 +8,8 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/orchestrator.js && node --check src/index.js && node --check desktop/app.js && node scripts/check-versions.mjs",
-    "test": "node --test tests/orchestrator.test.js tests/length-limit.test.js tests/update-manifest.test.js tests/browser-config.test.js",
+    "check": "node --check src/orchestrator.js && node --check src/index.js && node --check desktop/app.js && node --check desktop/startup.js && node scripts/check-versions.mjs",
+    "test": "node --test tests/orchestrator.test.js tests/length-limit.test.js tests/update-manifest.test.js tests/browser-config.test.js tests/desktop-startup.test.js",
     "test:e2e": "node --test tests/browser.e2e.test.js",
     "desktop": "tauri dev",
     "desktop:build": "tauri build"

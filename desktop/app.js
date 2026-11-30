@@ -1,3 +1,5 @@
+import { startIfConfigured } from './startup.js';
+
 const invoke = window.__TAURI__?.core?.invoke;
 const $ = (id) => document.getElementById(id);
 let cfg = null;
@@ -94,7 +96,13 @@ $('loginBtn').addEventListener('click', () => attempt(async () => { await invoke
 $('stopBtn').addEventListener('click', () => attempt(async () => { await invoke('stop_automation'); }));
 (async () => {
   if (!invoke) { setError('이 화면은 Tauri 데스크톱 앱에서만 제어할 수 있습니다.'); return; }
-  try { drawConfig(await invoke('load_config')); await refreshStatus(); setInterval(refreshStatus, 1500); }
+  try {
+    const config = await invoke('load_config');
+    drawConfig(config);
+    await refreshStatus();
+    setInterval(refreshStatus, 1500);
+    await startIfConfigured(config, invoke, refreshStatus);
+  }
   catch(error) { setError(String(error)); }
 })();
 const updateInfo = $('updateInfo');
