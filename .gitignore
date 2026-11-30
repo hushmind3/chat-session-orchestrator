@@ -1,0 +1,6 @@
+node_modules/
+.playwright-profile/
+state/
+config.json
+.env
+.DS_Store
