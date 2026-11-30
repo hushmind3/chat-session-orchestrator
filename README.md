@@ -36,3 +36,21 @@ npm start -- --login
 웹 브라우저는 기본적으로 설치된 Google Chrome을 사용합니다. `config.json`의 `browser.channel`을 없애면 Playwright 번들 Chromium을 사용할 수 있습니다.
 
 직접 코드 검사와 CI 실행은 채팅 속 AI가 공통 지시문에 따라 수행합니다. 이 매크로가 GitHub 저장소를 직접 변경하지는 않습니다.
+
+## 앱 내부 자동 업데이트 (v0.3.3부터)
+
+새 버전 `latest.json`이 GitHub Releases에 올라오면 앱 시작 시 자동 확인합니다.
+자동화 세션이 **정지 상태일 때**에는 새 릴리즈의 서명을 검증하고 자동 다운로드·설치·재시작합니다.
+세션이 실행 중이면 중단 없이 알림만 표시하고, 중지 후 설치하도록 합니다.
+설정 화면의 **업데이트 확인**으로 수동 확인할 수도 있습니다.
+
+**최초 전환:** v0.3.2 및 이전 버전은 인앱 업데이터가 없으므로 v0.3.3을 1회 DMG로 설치해야 합니다.
+
+**릴리즈 서명 초기 설정 (저장소 관리자 1회):** Tauri Updater는 서명 없는 업데이트를 설치하지 않습니다. 다음 과정을 수행해야 이후 릴리즈부터 자동 적용됩니다.
+
+1. `Settings → Secrets and variables → Actions → New repository secret`에서 이름을 `TAURI_SIGNING_PRIVATE_KEY`로 설정하고, 별도로 전달받은 `tauri-updater.key` 파일의 **내용 전체**를 Secret 값에 등록합니다.
+2. `tauri-updater.key` 원본을 안전하게 보관합니다. **공개 저장소에 커밋하지 않습니다.** 이 개인키를 잃으면 기존 앱이 새 업데이트를 검증할 수 없습니다.
+3. 이후 각 릴리즈 빌드는 `*.app.tar.gz`, `*.sig`, `latest.json`을 GitHub Releases에 함께 올립니다. `latest.json`과 서명이 없으면 인앱 자동 설치는 작동하지 않습니다.
+4. 버전은 `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`을 함께 올려야 합니다. 처음 서명키 등록 후에는 **새 버전으로** 릴리즈해야 이전 설치본에서 업데이트가 감지됩니다.
+
+이 기능의 서명은 Apple Developer ID/공증과 별개입니다. Apple 공증 없이 맥에서 처음 설치할 때는 Gatekeeper의 실행 승인이 필요할 수 있습니다.

@@ -5,10 +5,16 @@
 <link rel="stylesheet" href="./style.css">
 </head><body>
 <div class="shell">
-  <header class="topbar"><div class="brand"><span class="brandmark">◎</span><div><div class="eyebrow">LOCAL AUTOMATION</div><h1>Session Orchestrator</h1></div></div><div id="statusPill" class="pill idle"><span class="dot"></span><span id="statusText">정지됨</span></div></header>
+  <header class="topbar"><div class="brand"><span class="brandmark">◎</span><div><div class="eyebrow">LOCAL AUTOMATION</div><h1>Session Orchestrator <span id="appVersion" class="appVersion">v0.3.3</span></h1></div></div><div id="statusPill" class="pill idle"><span class="dot"></span><span id="statusText">정지됨</span></div></header>
   <main>
     <section class="hero"><div><div class="eyebrow">CHATGPT PROJECTS • PLAYWRIGHT • MAC</div><h2>4개 세션을 한곳에서.</h2><p>프로젝트 공통 지시문부터 인계, 반복 점검까지. 맥에서 직접 실행하고 상태를 관리합니다.</p></div><div class="controls"><button id="loginBtn" class="btn subtle">로그인 창</button><button id="stopBtn" class="btn warn" disabled>중지</button><button id="startBtn" class="btn primary">▶ 시작</button></div></section>
     <div id="error" class="error" role="alert" hidden></div>
+    <section class="panel" id="updatePanel" aria-label="앱 업데이트">
+      <div class="panelTitle"><h3>앱 업데이트</h3><button class="btn subtle" id="updateCheckBtn">업데이트 확인</button></div>
+      <div id="updateStatus" class="updateStatus">새 릴리즈를 자동 확인합니다.</div>
+      <div id="updateInfo" hidden><strong>새 버전 <span id="updateVersion"></span></strong>
+        <button class="btn primary" id="updateInstallBtn">업데이트 설치 및 재시작</button></div>
+    </section>
     <section class="panel"><div class="panelTitle"><h3>프로젝트 연결</h3><span>4개 세션이 같은 프로젝트를 사용합니다</span></div><label for="projectUrl">ChatGPT 프로젝트 URL</label><input id="projectUrl" type="url" placeholder="https://chatgpt.com/g/g-p-.../project" spellcheck="false"><div class="settingsGrid"><label class="setting">예비 교체 기준<input id="maxMessages" type="number" min="0" max="200" value="0"><small>0 = 길이 한도 도달 시에만 교체</small></label><label class="setting">브랜치당 반복 횟수<input id="maxTurns" type="number" min="0" value="12"><small>0 = 제한 없음</small></label><label class="setting switch"><span>자동 전송<small>꺼짐 상태에서는 시뮬레이션만 실행</small></span><input id="autoSend" type="checkbox"></label></div></section>
     <section class="panel"><div class="panelTitle"><h3>세션 상태</h3><span>독립적인 4개 브라우저 탭</span></div><div class="branchGrid" id="branches"></div></section>
     <section class="panel"><div class="panelTitle"><h3>공통 후속 지시문</h3><span>각 브랜치의 완료 응답 이후 전송</span></div><textarea id="followupMessage" rows="4" spellcheck="false"></textarea><div class="saveBar"><span id="saveHint">설정을 저장한 뒤 시작하세요.</span><button id="saveBtn" class="btn subtle">설정 저장</button></div></section>

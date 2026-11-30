@@ -2,6 +2,8 @@ const invoke = window.__TAURI__?.core?.invoke;
 const $ = (id) => document.getElementById(id);
 let cfg = null;
 let busy = false;
+let updateVersion = null;
+let updateBusy = false;
 const setError = (message) => {
   $('error').hidden = !message;
   $('error').textContent = message || '';
@@ -56,6 +58,8 @@ async function refreshStatus() {
     const running = !!status.running;
     $('statusPill').classList.toggle('live', running);
     $('statusText').textContent = running ? '실행 중' : '정지됨';
+    if ($('appVersion')) $('appVersion').textContent = `v${status.version || '0.3.3'}`;
+    if (updateVersion) $('updateInstallBtn').disabled = running || updateBusy;
     $('startBtn').disabled = busy || running;
     $('loginBtn').disabled = busy || running;
     $('stopBtn').disabled = busy || !running;
@@ -90,3 +94,48 @@ $('stopBtn').addEventListener('click', () => attempt(async () => { await invoke(
   try { drawConfig(await invoke('load_config')); await refreshStatus(); setInterval(refreshStatus, 1500); }
   catch(error) { setError(String(error)); }
 })();
+const updateInfo = $('updateInfo');
+const updateInstallBtn = $('updateInstallBtn');
+const updateCheckBtn = $('updateCheckBtn');
+const updateStatus = $('updateStatus');
+async function checkForAppUpdate({ silent = false, automatic = false } = {}) {
+  if (updateBusy || !invoke) return;
+  try {
+    if (!silent) updateStatus.textContent = '새 버전 확인 중...';
+    const update = await invoke('check_for_update');
+    if (!update?.version) {
+      updateVersion = null;
+      updateInfo.hidden = true;
+      if (!silent) updateStatus.textContent = '현재 최신 버전입니다.';
+      return;
+    }
+    updateVersion = update.version;
+    updateInfo.hidden = false;
+    $('updateVersion').textContent = update.version;
+    const status = await invoke('get_status');
+    updateInstallBtn.disabled = !!status.running;
+    updateStatus.textContent = status.running
+      ? '새 버전이 있습니다. 실행 중인 세션을 중지하면 설치할 수 있습니다.'
+      : '서명된 업데이트가 있습니다.';
+    if (automatic && !status.running) await installAppUpdate();
+  } catch (error) {
+    if (!silent) updateStatus.textContent = '업데이트 확인 실패: ' + String(error);
+    // Missing latest.json is expected until a first signed release exists.
+  }
+}
+async function installAppUpdate() {
+  if (!updateVersion || updateBusy) return;
+  updateBusy = true;
+  updateInstallBtn.disabled = true;
+  updateStatus.textContent = '서명 검증 후 다운로드 및 설치 중입니다. 앱을 종료하지 마세요.';
+  try {
+    await invoke('install_update');
+  } catch (error) {
+    updateStatus.textContent = '업데이트 설치 실패: ' + String(error);
+    updateBusy = false;
+    updateInstallBtn.disabled = false;
+  }
+}
+updateCheckBtn.addEventListener('click', () => checkForAppUpdate());
+updateInstallBtn.addEventListener('click', installAppUpdate);
+window.setTimeout(() => checkForAppUpdate({ silent: true, automatic: true }), 2500);

@@ -43,8 +43,19 @@ jobs:
         run: |
           python3 scripts/make-icon.py
           npx --yes @tauri-apps/cli@^2 icon src-tauri/icons/base.png
-      - name: Build self-contained Mac desktop installer
-        run: npx --yes @tauri-apps/cli@^2 build --bundles dmg
+      - name: Build Mac app and signed updater (when key is configured)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "Signing key present: generating updater archives and signatures"
+            npx --yes @tauri-apps/cli@^2 build --bundles dmg --config src-tauri/updater-bundle.conf.json
+          else
+            echo "::warning::Missing TAURI_SIGNING_PRIVATE_KEY; building a DMG without automatic updater artifacts."
+            npx --yes @tauri-apps/cli@^2 build --bundles dmg
+          fi
       - name: Validate macOS app signature and disk image
         shell: bash
         run: |
@@ -66,32 +77,39 @@ jobs:
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 30
-      - name: Publish verified app in GitHub Releases
+      - name: Publish verified DMG and signed updater to Releases
         if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          TAG=v0.3.2
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
           DMG=$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -type f -print -quit)
           test -n "$DMG"
-          shasum -a 256 "$DMG" | sed "s#  .*/#  #" > SHA256SUMS.txt
+          FILES=("$DMG")
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            ARCHIVE=$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app.tar.gz' -type f -print -quit)
+            test -n "$ARCHIVE"
+            test -s "$ARCHIVE.sig"
+            node scripts/make-latest.mjs "$ARCHIVE" "$ARCHIVE.sig" "$GITHUB_REPOSITORY" "$VERSION"
+            FILES+=("$ARCHIVE" "$ARCHIVE.sig" "latest.json")
+            echo "Signed in-app updater available for $TAG"
+          else
+            echo "::warning::Only DMG will be published; automatic in-app update is unavailable until the signing secret is configured."
+          fi
           cat > release-notes.md <<'EOF'
-          macOS Apple Silicon (M1/M2/M3/M4) Tauri desktop package.
-
-          - Ad-hoc code signed and verified in CI.
-          - The DMG image is verified before publishing.\n          - On hitting the ChatGPT conversation length limit, the orchestrator attempts Remove from project and starts a new chat with the same branch name.\n          - Login opens the ChatGPT homepage before any project URL setup.
-          - **Not Apple Developer ID signed or notarized.** macOS Gatekeeper may still block the app on first launch.
-          - If you trust this exact repository build, first try System Settings → Privacy & Security → Open Anyway.
-          - See README for the targeted terminal workaround if macOS still reports "app is damaged".
-          - ChatGPT live UI automation has not yet been end-to-end tested in an authenticated user session.
+          Apple Silicon desktop app, ChatGPT web chat session orchestration.
+          The application can automatically check, download, verify, and install signed new releases when the update signing secret is configured in GitHub Actions.
+          Ad-hoc macOS code signed; not Apple notarized. The first install may need macOS Security approval.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$DMG" --clobber
+            gh release upload "$TAG" "${FILES[@]}" --clobber
           else
-            gh release create "$TAG" "$DMG" --target "$GITHUB_SHA" \
-              --title "Chat Session Orchestrator v0.3.2 (macOS ARM64)" \
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" \
+              --title "Chat Session Orchestrator $TAG (macOS ARM64)" \
               --notes-file release-notes.md
           fi
           gh release view "$TAG" --json url,assets

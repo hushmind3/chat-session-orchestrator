@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 use std::{fs, fs::OpenOptions, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex};
 use tauri::Manager;
+use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Default)]
 struct AppState { worker: Mutex<Option<Child>> }
@@ -115,19 +116,43 @@ fn stop_automation(state: tauri::State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn check_for_update(app: tauri::AppHandle) -> Result<Option<Value>, String> {
+    let updater = app.updater().map_err(|err| err.to_string())?;
+    let checked = updater.check().await.map_err(|err| err.to_string())?;
+    Ok(checked.map(|update| json!({
+        "version": update.version.to_string(),
+        "notes": update.body
+    })))
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    // Do not replace a running app while the ChatGPT sessions are executing.
+    if running(&state)? {
+        return Err("4개 세션이 실행 중입니다. 중지 후 업데이트를 설치하세요.".into());
+    }
+    let checked = app.updater().map_err(|err| err.to_string())?
+        .check().await.map_err(|err| err.to_string())?;
+    let update = checked.ok_or("설치할 새 버전이 없습니다.")?;
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|err| err.to_string())?;
+    app.restart();
+}
+
+#[tauri::command]
 fn get_status(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<Value, String> {
     let dir = user_dir(&app)?;
     let sessions = read_json(&dir.join("state/session-state.json")).unwrap_or_else(|_| json!({}));
     let log = fs::read_to_string(dir.join("orchestrator.log")).unwrap_or_default();
     let lines: Vec<&str> = log.lines().rev().take(60).collect();
     let log = lines.into_iter().rev().collect::<Vec<&str>>().join("\n");
-    Ok(json!({ "running": running(&state)?, "sessions": sessions, "log": log }))
+    Ok(json!({ "running": running(&state)?, "sessions": sessions, "log": log, "version": app.package_info().version.to_string() }))
 }
 
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![load_config, save_config, start_automation, stop_automation, get_status])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![load_config, save_config, start_automation, stop_automation, get_status, check_for_update, install_update])
         .run(tauri::generate_context!())
         .expect("error while running Chat Session Orchestrator");
 }

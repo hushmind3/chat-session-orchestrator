@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/index.js",
     "check": "node --check src/orchestrator.js && node --check src/index.js && node --check desktop/app.js",
-    "test": "node --test tests/orchestrator.test.js tests/length-limit.test.js",
+    "test": "node --test tests/orchestrator.test.js tests/length-limit.test.js tests/update-manifest.test.js",
     "test:e2e": "node --test tests/browser.e2e.test.js",
     "desktop": "tauri dev",
     "desktop:build": "tauri build"
