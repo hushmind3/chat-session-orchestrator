@@ -12,7 +12,7 @@ function fixture({ turns = 3, rollover = 2, dryRun = false, neverReply = false }
     maxTurnsPerBranch: turns, maxMessagesPerChat: rollover,
     selectors: {
       projectNewChat: 'project-new-chat', composer: 'composer', sendButton: 'send',
-      stopButton: 'stop', assistantMessage: 'assistant'
+      stopButton: 'stop', assistantMessage: 'assistant', loginRequiredIndicator: 'login-indicator'
     },
     branches: [1, 2, 3, 4].map(i => ({
       name: `브랜치${i}`, projectUrl: 'https://chatgpt.com/g/project',
@@ -48,7 +48,7 @@ class FakePage {
     const result = {
       first() { return result; }, last() { return result; },
       async waitFor() { return; },
-      async isVisible() { return selector !== 'stop'; },
+      async isVisible() { return selector === 'login-indicator' ? !!ctx.loginIndicatorVisible : selector !== 'stop'; },
       async isEnabled() { return true; },
       async count() {
         return selector === 'assistant' ? (ctx.chats.get(page.currentUrl)?.replies.length ?? 0) : 1;
@@ -162,5 +162,15 @@ test('로그인 페이지면 지시를 보내지 않고 로그인 대기로 재�
   assert.equal(f.context.sent.length, 0);
   assert.equal(f.state.get('브랜치1').paused, false);
   assert.equal(f.state.get('브랜치1').retryCount, 1);
+  assert.match(f.logs.at(-1), /ChatGPT 로그인 대기 중/);
+});
+
+test('URL이 프로젝트 주소에 남아 있어도 로그인 버튼이 보이면 지시를 보내지 않음', async () => {
+  const f = fixture({ turns: 1, rollover: 0 });
+  f.context.loginIndicatorVisible = true;
+  f.runner.sleep = async () => { f.runner.stopping = true; };
+  await f.runner.runBranch(f.cfg.branches[0]);
+  assert.equal(f.context.sent.length, 0);
+  assert.equal(f.state.get('브랜치1').paused, false);
   assert.match(f.logs.at(-1), /ChatGPT 로그인 대기 중/);
 });

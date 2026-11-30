@@ -14,6 +14,7 @@
     "projectNewChat": "button[aria-label='New chat in project'], button[aria-label='프로젝트에서 새 채팅'], button:has-text('New chat in project'), button:has-text('프로젝트에서 새 채팅')",
     "projectConversationLink": "a[href*='/g/g-p-'][href*='/c/'], a[href*='/c/']",
     "showMoreConversations": "button:has-text('더 보기'), button:has-text('Show more')",
+    "loginRequiredIndicator": "a[href*='/auth/login'], a[href*='/log-in'], button:has-text('Log in'), button:has-text('Sign up'), button:has-text('로그인'), button:has-text('가입')",
     "composer": "[contenteditable='true'][data-testid='composer-text-input'], #prompt-textarea",
     "sendButton": "button[data-testid='send-button']",
     "stopButton": "button[data-testid='stop-button']",

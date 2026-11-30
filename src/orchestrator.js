@@ -60,9 +60,20 @@ export class SessionRunner {
     await editor.waitFor({ state: 'visible', timeout: 30000 });
     return editor;
   }
+  async requireLoginIfNeeded(page) {
+    const url = new URL(page.url());
+    if ((url.hostname === 'chatgpt.com' && /^\/(?:auth|login)(?:\/|$)/i.test(url.pathname))
+      || (/(^|\.)openai\.com$/i.test(url.hostname) && /(?:auth|login|log-in|sign-in)/i.test(url.pathname))) {
+      throw new LoginRequiredError();
+    }
+    const indicator = this.cfg.selectors.loginRequiredIndicator;
+    if (indicator && await page.locator(indicator).first().isVisible().catch(() => false)) {
+      throw new LoginRequiredError();
+    }
+  }
   async openNewChat(page, branch, record) {
     await page.goto(branch.projectUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    if (/^\/(?:auth|login)(?:\/|$)/i.test(new URL(page.url()).pathname)) throw new LoginRequiredError();
+    await this.requireLoginIfNeeded(page);
     validateHost(page.url(), this.cfg);
     const projectId = new URL(branch.projectUrl).pathname.match(/^\/g\/([^/]+)/)?.[1];
     const conversationSelector = this.cfg.selectors.projectConversationLink;
@@ -80,6 +91,7 @@ export class SessionRunner {
       const match = links.find(item => item.title.includes(branch.name) && new URL(item.href, page.url()).pathname.startsWith(prefix));
       if (match) {
         await page.goto(new URL(match.href, page.url()).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await this.requireLoginIfNeeded(page);
         validateHost(page.url(), this.cfg);
         record.url = page.url();
         record.messages = 0;
@@ -212,6 +224,7 @@ export class SessionRunner {
             await this.openNewChat(page, branch, record);
           } else {
             await page.goto(record.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await this.requireLoginIfNeeded(page);
             validateHost(page.url(), this.cfg);
             if (await this.hasLengthLimit(page)) {
               await this.removeExhaustedChat(page, branch, record);
