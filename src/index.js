@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { FileState, SessionRunner, validateConfig } from './orchestrator.js';
-import { connectBrowserOverCDP } from './browser-cdp.js';
+import { connectBrowserOverCDP, discoverChromeRemoteDebuggingEndpoint } from './browser-cdp.js';
 
 export function resolveBrowserExecutable(browser, { platform = process.platform, home = process.env.HOME || '', exists = fs.existsSync } = {}) {
   if (browser.executablePath) return browser.executablePath;
@@ -42,8 +42,9 @@ export async function main() {
   const loginOnly = process.argv.includes('--login');
   if (!loginOnly) validateConfig(cfg);
   const { chromium } = await import('playwright');
-  const attached = browser.remoteDebuggingEndpoint
-    ? await connectBrowserOverCDP(chromium, browser.remoteDebuggingEndpoint)
+  const chromeEndpoint = browser.remoteDebuggingEndpoint || await discoverChromeRemoteDebuggingEndpoint();
+  const attached = chromeEndpoint
+    ? await connectBrowserOverCDP(chromium, chromeEndpoint)
     : null;
   let context = attached?.context;
   if (!attached) {

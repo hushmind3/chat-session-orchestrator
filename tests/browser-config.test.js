@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { resolveBrowserExecutable, resolveBrowserUserDataDir } from '../src/index.js';
-import { connectBrowserOverCDP } from '../src/browser-cdp.js';
+import { connectBrowserOverCDP, discoverChromeRemoteDebuggingEndpoint, resolveBrowserCDPEndpoint } from '../src/browser-cdp.js';
 
 test('Brave를 우선 사용하는 Mac 실행 경로를 찾음', () => {
   const home = '/Users/example';
@@ -33,7 +33,7 @@ test('Chrome CDP 연결은 기존 기본 컨텍스트를 쓰고 연결만 끊음
   const session = await connectBrowserOverCDP({ connectOverCDP: async endpoint => {
     assert.equal(endpoint, 'http://127.0.0.1:9222');
     return browser;
-  } }, 'http://127.0.0.1:9222');
+  } }, 'http://127.0.0.1:9222', { readFile: async () => { throw Error('no discovery file'); } });
   assert.equal(session.context, context);
   assert.equal(disconnected, false);
   await session.close();
@@ -42,5 +42,25 @@ test('Chrome CDP 연결은 기존 기본 컨텍스트를 쓰고 연결만 끊음
 
 test('Chrome CDP 연결은 원격 주소를 거부하고 연결 실패를 알기 쉽게 설명', async () => {
   await assert.rejects(() => connectBrowserOverCDP({}, 'https://example.com:9222'), /localhost 주소만 허용/);
-  await assert.rejects(() => connectBrowserOverCDP({ connectOverCDP: async () => { throw Error('ECONNREFUSED'); } }, 'http://127.0.0.1:9222'), /Chrome에서 원격 디버깅을 켠 뒤 다시 시작하세요.*ECONNREFUSED/);
+  await assert.rejects(() => connectBrowserOverCDP({ connectOverCDP: async () => { throw Error('ECONNREFUSED'); } }, 'http://127.0.0.1:9222', { readFile: async () => { throw Error('no discovery file'); } }), /Chrome의 원격 디버깅 설정과 허용 창을 확인한 뒤 다시 시작하세요.*ECONNREFUSED/);
+});
+
+test('Chrome 144+의 DevToolsActivePort에서 WebSocket 전용 주소를 읽음', async () => {
+  const endpoint = await resolveBrowserCDPEndpoint('http://127.0.0.1:9222', {
+    platform: 'darwin', home: '/Users/example',
+    readFile: async filename => {
+      assert.equal(filename, '/Users/example/Library/Application Support/Google/Chrome/DevToolsActivePort');
+      return '9222\n/devtools/browser/abc-123\n';
+    }
+  });
+  assert.equal(endpoint, 'ws://127.0.0.1:9222/devtools/browser/abc-123');
+});
+
+test('Chrome 원격 디버깅이 켜져 있으면 포트를 자동 발견', async () => {
+  const endpoint = await discoverChromeRemoteDebuggingEndpoint({
+    platform: 'darwin', home: '/Users/example',
+    readFile: async () => '9222\n/devtools/browser/abc-123\n'
+  });
+  assert.equal(endpoint, 'http://127.0.0.1:9222');
+  assert.equal(await discoverChromeRemoteDebuggingEndpoint({ readFile: async () => { throw Error('not enabled'); } }), null);
 });

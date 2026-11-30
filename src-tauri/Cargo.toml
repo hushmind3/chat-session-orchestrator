@@ -1,6 +1,6 @@
 [package]
 name = "chat-session-orchestrator"
-version = "0.3.10"
+version = "0.3.11"
 description = "Four-session ChatGPT Project orchestration desktop app"
 authors = ["chat-session-orchestrator contributors"]
 edition = "2021"
