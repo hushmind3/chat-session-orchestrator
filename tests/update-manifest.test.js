@@ -14,7 +14,7 @@ test('signed release manifest includes macOS archive URL and actual signature',(
     fs.writeFileSync(sig,'untrusted comment: signature from tauri secret key\nAA==\ntrusted comment: timestamp:123 file:app\nAA==\n');
     const m=createManifest(archive,sig,'hushmind3/chat-session-orchestrator','0.3.4');
     assert.equal(m.version,'0.3.4');
-    assert.match(m.platforms['darwin-aarch64'].url,/releases\/download\/v0\.3\.4\//);
+    assert.match(m.platforms['darwin-aarch64'].url,/releases\/download\/v0\.3\.4\/Chat\.Session\.Orchestrator\.app\.tar\.gz$/);
     assert.ok(m.platforms['darwin-aarch64'].signature.includes('trusted comment:'));
     fs.writeFileSync(sig,Buffer.from(fs.readFileSync(sig,'utf8')).toString('base64'));
     const encoded=createManifest(archive,sig,'hushmind3/chat-session-orchestrator','0.3.4');

@@ -16,7 +16,9 @@ export function createManifest(archive, signatureFile, repo, version) {
   if (!payload.includes('trusted comment:') || !payload.includes('untrusted comment:')) {
     throw Error('Invalid minisign signature');
   }
-  const url = `https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(path.basename(archive))}`;
+  // gh release upload normalizes spaces in asset names to periods.
+  const assetName = path.basename(archive).replaceAll(' ', '.');
+  const url = `https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(assetName)}`;
   return {
     version,
     notes: `Chat Session Orchestrator v${version}`,
