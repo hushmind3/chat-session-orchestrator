@@ -2,13 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+export class ConversationLimitError extends Error {
+  constructor() { super('ChatGPT 대화 길이 한도 도달'); this.name = 'ConversationLimitError'; }
+}
+export function isConversationLimitMessage(text = '') {
+  const value = String(text).trim().slice(0, 500);
+  return /(?:대화|채팅).{0,36}(?:최대 길이|길이 제한|길이 한도)|(?:최대 길이|길이 제한|길이 한도).{0,36}(?:도달|초과|대화|채팅)|(?:conversation).{0,64}(?:maximum length|length limit)|(?:maximum length|length limit).{0,64}(?:conversation)/i.test(value);
+}
 const hostOf = (url) => new URL(url).hostname;
 
 export function validateConfig(cfg) {
   if (!Array.isArray(cfg.branches) || cfg.branches.length !== 4) throw Error('branches 항목이 정확히 4개여야 합니다.');
   if (new Set(cfg.branches.map(x => x.name)).size !== 4) throw Error('브랜치 이름이 중복되었습니다.');
   if (!cfg.selectors?.projectNewChat || !cfg.selectors?.composer || !cfg.selectors?.sendButton || !cfg.selectors?.assistantMessage) throw Error('필수 selectors 설정이 없습니다.');
-  if (!Number.isInteger(cfg.maxMessagesPerChat) || cfg.maxMessagesPerChat < 2) throw Error('maxMessagesPerChat은 최소 2입니다.');
+  if (!Number.isInteger(cfg.maxMessagesPerChat) || (cfg.maxMessagesPerChat !== 0 && cfg.maxMessagesPerChat < 2)) throw Error('maxMessagesPerChat은 0(제한 없음) 또는 최소 2입니다.');
   if (!Number.isInteger(cfg.maxTurnsPerBranch) || cfg.maxTurnsPerBranch < 0) throw Error('maxTurnsPerBranch는 0 이상 정수입니다.');
   const hosts = cfg.allowedHosts ?? ['chatgpt.com'];
   for (const branch of cfg.branches) {
@@ -60,6 +67,46 @@ export class SessionRunner {
     validateHost(page.url(), this.cfg);
     this.say(branch, '프로젝트 전용 새 채팅 열기');
   }
+  async hasLengthLimit(page) {
+    const { selectors: s } = this.cfg;
+    if (s.lengthLimitNotice) {
+      const texts = await page.locator(s.lengthLimitNotice).allTextContents().catch(() => []);
+      if (texts.some(isConversationLimitMessage)) return true;
+    }
+    // Some ChatGPT variants render the limit in the last assistant bubble.
+    const last = await page.locator(s.assistantMessage).last().innerText().catch(() => '');
+    return last.length <= 320 && isConversationLimitMessage(last);
+  }
+  async removeExhaustedChat(page, branch, record) {
+    if (!record.url) throw Error('제거할 이전 대화 주소가 없습니다.');
+    const oldUrl = record.url;
+    if (new URL(page.url()).pathname !== new URL(oldUrl).pathname) {
+      await page.goto(oldUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    }
+    validateHost(page.url(), this.cfg);
+    if (!(await this.hasLengthLimit(page))) {
+      throw Error('대화 길이 한도가 화면에 없어 프로젝트 제거를 중지했습니다.');
+    }
+    const { selectors: s } = this.cfg;
+    if (!s.conversationOptions || !s.removeFromProject) {
+      throw Error('대화 메뉴와 프로젝트에서 제거 선택자를 설정해야 합니다.');
+    }
+    const options = page.locator(s.conversationOptions).first();
+    await options.waitFor({ state: 'visible', timeout: 12000 });
+    await options.click();
+    const remove = page.locator(s.removeFromProject).first();
+    await remove.waitFor({ state: 'visible', timeout: 12000 });
+    await remove.click();
+    if (s.confirmRemoveFromProject) {
+      const confirm = page.locator(s.confirmRemoveFromProject).first();
+      if (await confirm.isVisible().catch(() => false)) await confirm.click();
+    }
+    // This action is "remove from project", never delete the conversation.
+    record.removedChats = [...(record.removedChats || []).slice(-19), { url: oldUrl, at: new Date().toISOString() }];
+    record.url = null; record.messages = 0; record.phase = 'intro'; record.pending = null;
+    this.state.save();
+    this.say(branch, '길이 한도 채팅을 프로젝트에서 제거했습니다. 같은 프로젝트의 새 채팅으로 인계합니다.');
+  }
   async waitReply(page, beforeCount, beforeLast, branch) {
     const { selectors: s } = this.cfg;
     const deadline = this.now() + this.cfg.responseTimeoutMs;
@@ -67,6 +114,7 @@ export class SessionRunner {
     while (!this.stopping && this.now() < deadline) {
       await this.sleep(this.cfg.pollMs);
       validateHost(page.url(), this.cfg);
+      if (await this.hasLengthLimit(page)) throw new ConversationLimitError();
       const count = await page.locator(s.assistantMessage).count();
       if (!count) continue;
       const last = (await page.locator(s.assistantMessage).last().innerText().catch(() => '')).trim();
@@ -121,7 +169,7 @@ export class SessionRunner {
     let turn = 0;
     try {
       while (!this.stopping && (this.cfg.maxTurnsPerBranch === 0 || turn < this.cfg.maxTurnsPerBranch)) {
-        if (!record.url || record.messages >= this.cfg.maxMessagesPerChat) {
+        if (!record.url || (this.cfg.maxMessagesPerChat > 0 && record.messages >= this.cfg.maxMessagesPerChat)) {
           await this.openNewChat(page, branch);
           record.url = page.url();
           record.messages = 0;
@@ -130,12 +178,22 @@ export class SessionRunner {
         } else {
           await page.goto(record.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
           validateHost(page.url(), this.cfg);
+          if (await this.hasLengthLimit(page)) {
+            await this.removeExhaustedChat(page, branch, record);
+            continue;
+          }
           await this.composer(page);
         }
         const message = record.phase === 'intro' ? (branch.introMessage || branch.name)
           : record.phase === 'handoff' ? branch.handoffMessage : branch.followupMessage;
-        await this.dispatch(page, branch, record, message);
-        turn++;
+        try {
+          await this.dispatch(page, branch, record, message);
+          turn++;
+        } catch (err) {
+          if (!(err instanceof ConversationLimitError)) throw err;
+          await this.removeExhaustedChat(page, branch, record);
+          continue;
+        }
         if (!this.stopping && this.cfg.betweenMessagesMs) await this.sleep(this.cfg.betweenMessagesMs);
       }
     } catch (err) {

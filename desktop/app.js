@@ -13,7 +13,7 @@ const setBusy = (value) => {
 function drawConfig(c) {
   cfg = c;
   $('projectUrl').value = c.branches?.[0]?.projectUrl?.includes('REPLACE_ME') ? '' : (c.branches?.[0]?.projectUrl || '');
-  $('maxMessages').value = c.maxMessagesPerChat ?? 12;
+  $('maxMessages').value = c.maxMessagesPerChat ?? 0;
   $('maxTurns').value = c.maxTurnsPerBranch ?? 12;
   $('autoSend').checked = !c.dryRun;
   $('followupMessage').value = c.branches?.[0]?.followupMessage || '';
@@ -24,7 +24,7 @@ function getConfigFromForm() {
   if (!/^https:\/\/chatgpt\.com\/g\/[^\s]+/.test(projectUrl)) throw Error('ChatGPT 프로젝트 URL을 입력하세요.');
   const maxMessagesPerChat = Number($('maxMessages').value);
   const maxTurnsPerBranch = Number($('maxTurns').value);
-  if (!Number.isInteger(maxMessagesPerChat) || maxMessagesPerChat < 2) throw Error('채팅당 메시지는 2개 이상이어야 합니다.');
+  if (!Number.isInteger(maxMessagesPerChat) || (maxMessagesPerChat !== 0 && maxMessagesPerChat < 2)) throw Error('메시지 기준 교체는 0 또는 2 이상이어야 합니다.');
   if (!Number.isInteger(maxTurnsPerBranch) || maxTurnsPerBranch < 0) throw Error('반복 횟수는 0 이상 정수여야 합니다.');
   value.maxMessagesPerChat = maxMessagesPerChat;
   value.maxTurnsPerBranch = maxTurnsPerBranch;
@@ -83,7 +83,7 @@ async function refreshStatus() {
 }
 $('saveBtn').addEventListener('click', () => attempt(save));
 $('startBtn').addEventListener('click', () => attempt(async () => { await save(); await invoke('start_automation',{login:false}); }));
-$('loginBtn').addEventListener('click', () => attempt(async () => { await save(); await invoke('start_automation',{login:true}); }));
+$('loginBtn').addEventListener('click', () => attempt(async () => { await invoke('start_automation',{login:true}); }));
 $('stopBtn').addEventListener('click', () => attempt(async () => { await invoke('stop_automation'); }));
 (async () => {
   if (!invoke) { setError('이 화면은 Tauri 데스크톱 앱에서만 제어할 수 있습니다.'); return; }

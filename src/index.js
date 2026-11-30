@@ -8,10 +8,12 @@ export async function main() {
   const filename = process.env.ORCHESTRATOR_CONFIG || path.join(root, 'config.json');
   if (!fs.existsSync(filename)) throw Error('config.json 없음: cp config.example.json config.json 후 수정하세요.');
   const cfg = JSON.parse(fs.readFileSync(filename, 'utf8'));
-  validateConfig(cfg);
+  const loginOnly = process.argv.includes('--login');
+  if (!loginOnly) validateConfig(cfg);
   const { chromium } = await import('playwright');
   const context = await chromium.launchPersistentContext(path.resolve(root, cfg.browser?.userDataDir || '.playwright-profile'), {
-    headless: cfg.browser?.headless === true,
+    ...(cfg.browser?.channel ? { channel: cfg.browser.channel } : {}),
+    headless: loginOnly ? false : cfg.browser?.headless === true,
     viewport: { width: 1360, height: 900 }
   });
   let stopLogin;
@@ -20,10 +22,10 @@ export async function main() {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
-    if (process.argv.includes('--login')) {
+    if (loginOnly) {
       const page = await context.newPage();
-      await page.goto(cfg.branches[0].projectUrl);
-      console.log('로그인 창입니다. ChatGPT 로그인을 마친 다음 데스크톱 앱의 중지 버튼을 누르세요.');
+      await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded', timeout: 60000 });
+      console.log('ChatGPT 웹 로그인 창입니다. 인증한 후 앱의 중지 버튼을 누르면 브라우저 프로필이 저장됩니다.');
       await new Promise(resolve => { stopLogin = resolve; });
       await page.close();
       return;

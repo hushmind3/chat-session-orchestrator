@@ -1,19 +1,22 @@
 {
-  "browser": { "headless": false, "userDataDir": ".playwright-profile" },
+  "browser": { "headless": false, "channel": "chrome", "userDataDir": ".playwright-profile" },
   "allowedHosts": ["chatgpt.com"],
   "dryRun": true,
   "pollMs": 1500,
   "stableMs": 6000,
   "responseTimeoutMs": 1800000,
   "betweenMessagesMs": 2500,
-  "maxTurnsPerBranch": 12,
-  "maxMessagesPerChat": 12,
+  "maxTurnsPerBranch": 0,
+  "maxMessagesPerChat": 0,
   "selectors": {
     "projectNewChat": "button[aria-label='New chat in project'], button[aria-label='프로젝트에서 새 채팅'], button:has-text('New chat in project'), button:has-text('프로젝트에서 새 채팅')",
     "composer": "[contenteditable='true'][data-testid='composer-text-input'], #prompt-textarea",
     "sendButton": "button[data-testid='send-button']",
     "stopButton": "button[data-testid='stop-button']",
-    "assistantMessage": "[data-message-author-role='assistant']"
+    "assistantMessage": "[data-message-author-role='assistant']",
+    "lengthLimitNotice": "[role='alert'], [data-testid*='conversation-limit'], [data-testid*='conversation-error']",
+    "conversationOptions": "button[data-testid='conversation-options-button'], button[aria-label='대화 옵션'], button[aria-label='Conversation options']",
+    "removeFromProject": "[role='menuitem']:has-text('프로젝트에서 제거'), [role='menuitem']:has-text('Remove from project')"
   },
   "branches": [
     {

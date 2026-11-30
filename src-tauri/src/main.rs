@@ -69,10 +69,12 @@ fn start_automation(app: tauri::AppHandle, state: tauri::State<AppState>, login:
     if running(&state)? { return Err("이미 실행 중입니다.".into()); }
     let config_path = ensure_config(&app)?;
     let config = read_json(&config_path)?;
-    let branches = config.get("branches").and_then(Value::as_array).ok_or("설정 오류")?;
-    if branches.len() != 4 || branches.iter().any(|b| b.get("projectUrl").and_then(Value::as_str)
-       .unwrap_or("").contains("REPLACE_ME")) {
-        return Err("먼저 ChatGPT 프로젝트 주소를 저장하세요.".into());
+    if !login {
+        let branches = config.get("branches").and_then(Value::as_array).ok_or("설정 오류")?;
+        if branches.len() != 4 || branches.iter().any(|b| b.get("projectUrl").and_then(Value::as_str)
+           .unwrap_or("").contains("REPLACE_ME")) {
+            return Err("자동화 시작 전 ChatGPT 프로젝트 주소를 저장하세요.".into());
+        }
     }
     let base = user_dir(&app)?;
     let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
