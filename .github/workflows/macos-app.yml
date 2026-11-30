@@ -69,6 +69,9 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
           APP="$MOUNT/Chat Session Orchestrator.app"
           test -d "$APP"
+          NODE="$APP/Contents/MacOS/node"
+          test -x "$NODE"
+          "$NODE" -e 'if (1 + 1 !== 2) process.exit(1); console.log("Bundled Node JavaScript execution passed")'
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -dv --verbose=2 "$APP" 2>&1
           echo "Verified packaged app signature and DMG checksum (Apple notarization NOT configured)."
