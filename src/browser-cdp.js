@@ -14,7 +14,7 @@ export async function discoverChromeRemoteDebuggingEndpoint({
       : path.join(home, '.config/google-chrome/DevToolsActivePort');
   try {
     const [port, wsPath] = (await readFile(activePortFile, 'utf8')).trim().split(/\r?\n/);
-    if (/^\d+$/.test(port) && wsPath?.startsWith('/devtools/browser/')) return `http://127.0.0.1:${port}`;
+    if (/^\d+$/.test(port) && wsPath?.startsWith('/devtools/browser/')) return `ws://127.0.0.1:${port}${wsPath}`;
   } catch { /* Chrome remote debugging is not enabled. */ }
   return null;
 }

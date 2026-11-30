@@ -68,6 +68,6 @@ test('Chrome 원격 디버깅이 켜져 있으면 포트를 자동 발견', asyn
     platform: 'darwin', home: '/Users/example',
     readFile: async () => '9222\n/devtools/browser/abc-123\n'
   });
-  assert.equal(endpoint, 'http://127.0.0.1:9222');
+  assert.equal(endpoint, 'ws://127.0.0.1:9222/devtools/browser/abc-123');
   assert.equal(await discoverChromeRemoteDebuggingEndpoint({ readFile: async () => { throw Error('not enabled'); } }), null);
 });
