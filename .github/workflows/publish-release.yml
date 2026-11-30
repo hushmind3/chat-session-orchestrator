@@ -1,0 +1,43 @@
+name: Publish macOS Release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-existing-macos-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download successful macOS DMG build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download 46347920415 --repo "$GH_REPO" --name chat-session-orchestrator-macos-arm64 --dir dist
+          ls -lh dist
+          compgen -G 'dist/*.dmg' >/dev/null
+      - name: Publish DMG to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="v0.3.0"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg --repo "$GH_REPO" --clobber
+          else
+            gh release create "$TAG" dist/*.dmg --repo "$GH_REPO" \
+              --target "$GITHUB_SHA" \
+              --title "Chat Session Orchestrator v0.3.0 (macOS Apple Silicon)" \
+              --notes "Tauri desktop app with bundled Node.js and Chromium. Initial macOS ARM64 release. Configure ChatGPT Project URLs in the app. Browser automation on a real ChatGPT session has not yet been verified. The app is not notarized."
+          fi
+          gh release view "$TAG" --repo "$GH_REPO" --json url,assets
