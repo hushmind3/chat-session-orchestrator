@@ -1,6 +1,6 @@
 {
   "name": "chat-session-orchestrator",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "Four concurrent ChatGPT Project session workers with Playwright",
   "type": "module",
   "engines": {

@@ -6,10 +6,10 @@ export class ConversationLimitError extends Error {
   constructor() { super('ChatGPT 대화 길이 한도 도달'); this.name = 'ConversationLimitError'; }
 }
 export class LoginRequiredError extends Error {
-  constructor() { super('Brave 창에서 ChatGPT에 로그인하면 자동으로 이어서 재시도합니다.'); this.name = 'LoginRequiredError'; }
+  constructor() { super('브라우저에서 ChatGPT 로그인이 필요합니다. 로그인하면 자동으로 이어서 재시도합니다.'); this.name = 'LoginRequiredError'; }
 }
 export class BrowserChallengeError extends Error {
-  constructor() { super('Brave 창에서 Cloudflare 보안 확인을 완료하면 자동으로 이어서 재시도합니다.'); this.name = 'BrowserChallengeError'; }
+  constructor() { super('브라우저에서 Cloudflare 보안 확인을 완료하면 자동으로 이어서 재시도합니다.'); this.name = 'BrowserChallengeError'; }
 }
 const CHALLENGE_TITLE = /just a moment|잠시만 기다리십시오|checking your browser|verify you are human/i;
 export function isConversationLimitMessage(text = '') {
@@ -86,7 +86,14 @@ export class SessionRunner {
         return visible && /log\s*in|sign\s*in|sign\s*up|로그인|가입/i.test(label);
       }));
     } catch { /* Non-DOM test adapters may not expose evaluateAll. */ }
-    if (loginActionVisible) throw new LoginRequiredError();
+    if (loginActionVisible) {
+      // ChatGPT can briefly render sign-in controls while hydrating a logged-in
+      // project page. Existing project conversations are stronger evidence of
+      // an authenticated session than a transient CTA in the shared sidebar.
+      const projectConversationCount = await page.locator('a[href*="/g/g-p-"][href*="/c/"], a[href*="/c/"]').count().catch(() => 0);
+      const composerVisible = await page.locator(this.cfg.selectors.composer).first().isVisible().catch(() => false);
+      if (!projectConversationCount && !composerVisible) throw new LoginRequiredError();
+    }
     // Existing app-data configs are intentionally preserved during upgrades,
     // so apply the default even when an older config has no such selector yet.
     const indicator = this.cfg.selectors.loginRequiredIndicator || DEFAULT_LOGIN_INDICATOR;
@@ -365,7 +372,7 @@ export class SessionRunner {
           const waitingForLogin = failure instanceof LoginRequiredError;
           const delay = waitingForLogin ? 60000 : Math.min(base * (2 ** Math.min(record.retryCount - 1, 5)), 300000);
           this.say(branch, waitingForLogin
-            ? `ChatGPT 로그인 대기 중. Brave 창에서 로그인하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
+            ? `ChatGPT 로그인 대기 중. 브라우저에서 로그인하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
             : `화면/네트워크 오류 후 ${Math.round(delay / 1000)}초 뒤 재시도 ${record.retryCount}회: ${record.error}`);
           if (!this.stopping) await this.sleep(delay);
         }

@@ -48,10 +48,14 @@ class FakePage {
     const result = {
       first() { return result; }, last() { return result; },
       async waitFor() { return; },
-      async isVisible() { return selector === 'login-indicator' || (typeof selector === 'string' && selector.includes("/auth/login")) ? !!ctx.loginIndicatorVisible : selector !== 'stop'; },
+      async isVisible() {
+        if (selector === 'composer') return ctx.composerVisible ?? true;
+        return selector === 'login-indicator' || (typeof selector === 'string' && selector.includes("/auth/login")) ? !!ctx.loginIndicatorVisible : selector !== 'stop';
+      },
       async isEnabled() { return true; },
       async count() {
-        return selector === 'assistant' ? (ctx.chats.get(page.currentUrl)?.replies.length ?? 0) : 1;
+        return selector === 'assistant' ? (ctx.chats.get(page.currentUrl)?.replies.length ?? 0)
+          : selector.includes('a[href') ? ctx.links.length : 1;
       },
       async evaluateAll() { return selector === 'project-chat-link' ? ctx.links : selector === 'button, a, [role="button"]' ? !!ctx.loginActionVisible : []; },
       async innerText() {
@@ -169,9 +173,20 @@ test('URL이 프로젝트 주소에 남아 있어도 로그인 버튼이 보이�
   const f = fixture({ turns: 1, rollover: 0 });
   delete f.cfg.selectors.loginRequiredIndicator;
   f.context.loginActionVisible = true;
+  f.context.composerVisible = false;
   f.runner.sleep = async () => { f.runner.stopping = true; };
   await f.runner.runBranch(f.cfg.branches[0]);
   assert.equal(f.context.sent.length, 0);
   assert.equal(f.state.get('브랜치1').paused, false);
   assert.match(f.logs.at(-1), /ChatGPT 로그인 대기 중/);
+});
+
+test('로그인 CTA가 잠깐 보여도 프로젝트 대화 목록이 있으면 로그인 상태로 판단', async () => {
+  const f = fixture();
+  f.context.loginActionVisible = true;
+  f.context.composerVisible = false;
+  f.context.links = [{ title: '브랜치3 실행 신뢰성 개선', href: 'https://chatgpt.com/g/g-p-project/c/123' }];
+  const page = await f.context.newPage();
+  page.currentUrl = 'https://chatgpt.com/g/g-p-project/project';
+  await assert.doesNotReject(() => f.runner.requireLoginIfNeeded(page));
 });
