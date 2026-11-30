@@ -11,6 +11,7 @@ export class LoginRequiredError extends Error {
 export class BrowserChallengeError extends Error {
   constructor() { super('Brave 창에서 Cloudflare 보안 확인을 완료하면 자동으로 이어서 재시도합니다.'); this.name = 'BrowserChallengeError'; }
 }
+const CHALLENGE_TITLE = /just a moment|잠시만 기다리십시오|checking your browser|verify you are human/i;
 export function isConversationLimitMessage(text = '') {
   const value = String(text).trim().slice(0, 500);
   return /(?:대화|채팅).{0,36}(?:최대 길이|길이 제한|길이 한도)|(?:최대 길이|길이 제한|길이 한도).{0,36}(?:도달|초과|대화|채팅)|(?:conversation).{0,64}(?:maximum length|length limit)|(?:maximum length|length limit).{0,64}(?:conversation)/i.test(value);
@@ -57,6 +58,7 @@ export class SessionRunner {
     this.cfg = cfg; this.context = context; this.state = state;
     this.log = log; this.sleep = sleepFn; this.now = now;
     this.stopping = false;
+    this.challengeWait = null;
   }
   say(branch, message) { this.log(`[${branch.name}] ${message}`); }
   async composer(page) {
@@ -72,7 +74,7 @@ export class SessionRunner {
     }
     let title = '';
     try { title = await page.title(); } catch { /* Test adapters may not expose the page title. */ }
-    if (/just a moment|잠시만 기다리십시오|checking your browser|verify you are human/i.test(title)) {
+    if (CHALLENGE_TITLE.test(title)) {
       throw new BrowserChallengeError();
     }
     let loginActionVisible = false;
@@ -91,6 +93,22 @@ export class SessionRunner {
     if (indicator && await page.locator(indicator).first().isVisible().catch(() => false)) {
       throw new LoginRequiredError();
     }
+  }
+  async waitForChallengeResolution(page, branch) {
+    if (!this.challengeWait) {
+      this.challengeWait = (async () => {
+        this.say(branch, 'Cloudflare 확인 대기 중. 확인 페이지를 유지하며 다른 브랜치도 함께 대기합니다.');
+        while (!this.stopping) {
+          await this.sleep(2000);
+          if (this.stopping) return false;
+          try {
+            if (!CHALLENGE_TITLE.test(await page.title())) return true;
+          } catch { /* Keep waiting while the challenge tab is temporarily unavailable. */ }
+        }
+        return false;
+      })().finally(() => { this.challengeWait = null; });
+    }
+    return this.challengeWait;
   }
   async openNewChat(page, branch, record) {
     await page.goto(branch.projectUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -129,7 +147,16 @@ export class SessionRunner {
     // Never use the global New Chat button. Only a verified project-scoped selector is accepted.
     const button = page.locator(this.cfg.selectors.projectNewChat).first();
     try {
-      await button.waitFor({ state: 'visible', timeout: 15000 });
+      const deadline = this.now() + 15000;
+      while (true) {
+        try {
+          await button.waitFor({ state: 'visible', timeout: 1000 });
+          break;
+        } catch (error) {
+          await this.requireLoginIfNeeded(page);
+          if (this.now() >= deadline) throw error;
+        }
+      }
     } catch (error) {
       // Authentication and Cloudflare challenges can appear after DOMContentLoaded.
       await this.requireLoginIfNeeded(page);
@@ -318,19 +345,28 @@ export class SessionRunner {
             this.say(branch, `${record.pending ? '안전 정지: 전송 여부를 확인할 수 없어 중복 전송을 막았습니다.' : '안전 정지: 대화 교체 단계를 확인할 수 없습니다.'} (${record.error})`);
             break;
           }
+          if (failure instanceof BrowserChallengeError) {
+            record.paused = false;
+            record.error = failure.message;
+            this.state.save();
+            if (await this.waitForChallengeResolution(page, branch)) {
+              record.error = null;
+              this.state.save();
+              this.say(branch, 'Cloudflare 확인 완료. 세션 작업을 재개합니다.');
+              continue;
+            }
+            break;
+          }
           record.paused = false;
           record.retryCount = (record.retryCount || 0) + 1;
           record.lastRetryAt = new Date().toISOString();
           this.state.save();
           const base = this.cfg.retryDelayMs || 15000;
           const waitingForLogin = failure instanceof LoginRequiredError;
-          const waitingForChallenge = failure instanceof BrowserChallengeError;
-          const delay = waitingForLogin || waitingForChallenge ? 60000 : Math.min(base * (2 ** Math.min(record.retryCount - 1, 5)), 300000);
+          const delay = waitingForLogin ? 60000 : Math.min(base * (2 ** Math.min(record.retryCount - 1, 5)), 300000);
           this.say(branch, waitingForLogin
             ? `ChatGPT 로그인 대기 중. Brave 창에서 로그인하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
-            : waitingForChallenge
-              ? `Cloudflare 보안 확인 대기 중. Brave 창에서 확인을 완료하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
-              : `화면/네트워크 오류 후 ${Math.round(delay / 1000)}초 뒤 재시도 ${record.retryCount}회: ${record.error}`);
+            : `화면/네트워크 오류 후 ${Math.round(delay / 1000)}초 뒤 재시도 ${record.retryCount}회: ${record.error}`);
           if (!this.stopping) await this.sleep(delay);
         }
       }
