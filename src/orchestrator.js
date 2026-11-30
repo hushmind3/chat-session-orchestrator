@@ -13,6 +13,7 @@ export function isConversationLimitMessage(text = '') {
   return /(?:대화|채팅).{0,36}(?:최대 길이|길이 제한|길이 한도)|(?:최대 길이|길이 제한|길이 한도).{0,36}(?:도달|초과|대화|채팅)|(?:conversation).{0,64}(?:maximum length|length limit)|(?:maximum length|length limit).{0,64}(?:conversation)/i.test(value);
 }
 const hostOf = (url) => new URL(url).hostname;
+const DEFAULT_LOGIN_INDICATOR = "a[href*='/auth/login'], a[href*='/log-in'], button:has-text('Log in'), button:has-text('Sign up'), button:has-text('로그인'), button:has-text('가입')";
 
 export function validateConfig(cfg) {
   if (!Array.isArray(cfg.branches) || cfg.branches.length !== 4) throw Error('branches 항목이 정확히 4개여야 합니다.');
@@ -66,7 +67,9 @@ export class SessionRunner {
       || (/(^|\.)openai\.com$/i.test(url.hostname) && /(?:auth|login|log-in|sign-in)/i.test(url.pathname))) {
       throw new LoginRequiredError();
     }
-    const indicator = this.cfg.selectors.loginRequiredIndicator;
+    // Existing app-data configs are intentionally preserved during upgrades,
+    // so apply the default even when an older config has no such selector yet.
+    const indicator = this.cfg.selectors.loginRequiredIndicator || DEFAULT_LOGIN_INDICATOR;
     if (indicator && await page.locator(indicator).first().isVisible().catch(() => false)) {
       throw new LoginRequiredError();
     }
