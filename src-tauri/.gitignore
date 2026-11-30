@@ -4,3 +4,4 @@
 !/binaries/.gitkeep
 /resources/*
 !/resources/.gitkeep
+/icons/

@@ -4,3 +4,4 @@ state/
 config.json
 .env
 .DS_Store
+.playwright-browsers/

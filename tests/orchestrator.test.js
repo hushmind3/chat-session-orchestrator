@@ -28,7 +28,7 @@ function fixture({ turns = 3, rollover = 2, dryRun = false, neverReply = false }
 }
 class FakeContext {
   constructor({ neverReply = false } = {}) {
-    this.chats = new Map(); this.sent = []; this.created = []; this.pages = [];
+    this.chats = new Map(); this.sent = []; this.created = []; this.pages = []; this.links = [];
     this.neverReply = neverReply;
   }
   async newPage() { const page = new FakePage(this); this.pages.push(page); return page; }
@@ -37,8 +37,9 @@ class FakePage {
   constructor(context) { this.ctx = context; this.currentUrl = 'about:blank'; this.draft = ''; }
   url() { return this.currentUrl; }
   async goto(url) {
-    this.currentUrl = url;
-    if (url.includes('/c/') && !this.ctx.chats.has(url)) throw Error('대화가 없습니다');
+    if (this.ctx.failNavigationOnce && url.includes('/g/project')) { this.ctx.failNavigationOnce = false; throw Error('temporary network failure'); }
+    this.currentUrl = this.ctx.redirectToLogin && url.includes('/g/project') ? 'https://chatgpt.com/auth/login' : url;
+    if (this.currentUrl.includes('/c/') && !this.ctx.chats.has(url)) throw Error('대화가 없습니다');
   }
   async close() { this.closed = true; }
   locator(selector) {
@@ -52,6 +53,7 @@ class FakePage {
       async count() {
         return selector === 'assistant' ? (ctx.chats.get(page.currentUrl)?.replies.length ?? 0) : 1;
       },
+      async evaluateAll() { return selector === 'project-chat-link' ? ctx.links : []; },
       async innerText() {
         return ctx.chats.get(page.currentUrl)?.replies.at(-1) ?? '';
       },
@@ -125,4 +127,40 @@ test('dry run은 실제 채팅을 생성하거나 지시를 보내지 않음', a
   await f.runner.run();
   assert.equal(f.context.pages.length, 0);
   assert.equal(f.context.sent.length, 0);
+});
+
+test('프로젝트에서 브랜치 이름이 있는 기존 대화를 찾아 이어서 사용', async () => {
+  const f = fixture({ turns: 1, rollover: 0 });
+  f.cfg.selectors.projectConversationLink = 'project-chat-link';
+  f.cfg.selectors.showMoreConversations = null;
+  const oldUrl = 'https://chatgpt.com/g/project/c/existing-branch4';
+  f.context.chats.set(oldUrl, { replies: ['이전 브랜치4 작업 결과'] });
+  f.context.links.push({ href: oldUrl, title: '브랜치4 개발 완료' });
+  await f.runner.runBranch(f.cfg.branches[3]);
+  assert.equal(f.context.created.length, 0);
+  assert.equal(f.context.sent.length, 1);
+  assert.equal(f.context.sent[0].message, f.cfg.branches[3].handoffMessage);
+  assert.equal(f.state.get('브랜치4').url, oldUrl);
+});
+
+test('보내기 전 일시 네트워크 오류는 대화 중복 없이 자동 재시도', async () => {
+  const f = fixture({ turns: 1, rollover: 0 });
+  f.context.failNavigationOnce = true;
+  f.runner.sleep = async () => {};
+  await f.runner.runBranch(f.cfg.branches[0]);
+  assert.equal(f.context.created.length, 1);
+  assert.equal(f.context.sent.length, 1);
+  assert.equal(f.state.get('브랜치1').paused, false);
+  assert.equal(f.state.get('브랜치1').retryCount, 0);
+});
+
+test('로그인 페이지면 지시를 보내지 않고 로그인 대기로 재시도', async () => {
+  const f = fixture({ turns: 1, rollover: 0 });
+  f.context.redirectToLogin = true;
+  f.runner.sleep = async () => { f.runner.stopping = true; };
+  await f.runner.runBranch(f.cfg.branches[0]);
+  assert.equal(f.context.sent.length, 0);
+  assert.equal(f.state.get('브랜치1').paused, false);
+  assert.equal(f.state.get('브랜치1').retryCount, 1);
+  assert.match(f.logs.at(-1), /ChatGPT 로그인 대기 중/);
 });

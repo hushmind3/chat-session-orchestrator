@@ -18,6 +18,7 @@ function drawConfig(c) {
   $('maxMessages').value = c.maxMessagesPerChat ?? 0;
   $('maxTurns').value = c.maxTurnsPerBranch ?? 12;
   $('autoSend').checked = !c.dryRun;
+  $('autoStart').checked = !!c.autoStart;
   $('followupMessage').value = c.branches?.[0]?.followupMessage || '';
 }
 function getConfigFromForm() {
@@ -31,6 +32,7 @@ function getConfigFromForm() {
   value.maxMessagesPerChat = maxMessagesPerChat;
   value.maxTurnsPerBranch = maxTurnsPerBranch;
   value.dryRun = !$('autoSend').checked;
+  value.autoStart = $('autoStart').checked;
   value.branches.forEach((branch) => {
     branch.projectUrl = projectUrl;
     branch.followupMessage = $('followupMessage').value.trim();
@@ -57,7 +59,7 @@ async function refreshStatus() {
     const status = await invoke('get_status');
     const running = !!status.running;
     $('statusPill').classList.toggle('live', running);
-    $('statusText').textContent = running ? '실행 중' : '정지됨';
+    $('statusText').textContent = running ? (status.preventingSleep ? '실행 중 · Mac 절전 방지' : '실행 중') : '정지됨';
     if ($('appVersion')) $('appVersion').textContent = `v${status.version || '0.3.3'}`;
     if (updateVersion) $('updateInstallBtn').disabled = running || updateBusy;
     $('startBtn').disabled = busy || running;
@@ -74,12 +76,13 @@ async function refreshStatus() {
       const top = document.createElement('div');
       top.className = 'branchTop';
       const title = document.createElement('strong'); title.className = 'branchName'; title.textContent = name;
-      const badge = document.createElement('span'); badge.className = 'branchBadge'; badge.textContent = rec.paused ? '중단됨' : running ? '관리 중' : '대기';
+      const badge = document.createElement('span'); badge.className = 'branchBadge'; badge.textContent = rec.paused ? '안전 정지' : rec.retryCount ? `재시도 ${rec.retryCount}회` : running ? '관리 중' : '대기';
       top.append(title,badge);
       const meta = document.createElement('div'); meta.className = 'branchMeta';
       const lines = [`진행: ${rec.phase || '시작 전'}`, `전송 횟수: ${rec.messages || 0}`, rec.pending ? '이전 요청 확인 필요' : '요청 대기'];
+      if (rec.lastSuccess) lines.push(`최근 완료: ${new Date(rec.lastSuccess).toLocaleString()}`);
       lines.forEach((line) => { const el=document.createElement('div');el.textContent=line;meta.appendChild(el); });
-      if (rec.error) {const el=document.createElement('div');el.textContent = rec.error;meta.appendChild(el);}
+      if (rec.error) {const el=document.createElement('div');el.className='branchError';el.textContent = rec.error;meta.appendChild(el);}
       card.append(top,meta); cards.appendChild(card);
     }
     $('log').textContent = status.log || '아직 실행 기록이 없습니다.';

@@ -9,7 +9,11 @@ export function createManifest(archive, signatureFile, repo, version) {
   if (!archive.endsWith('.app.tar.gz')) throw Error('Expected signed macOS .app.tar.gz updater archive');
   if (!fs.existsSync(archive) || !fs.existsSync(signatureFile)) throw Error('Missing updater artifact/signature');
   const signature = fs.readFileSync(signatureFile, 'utf8').trim();
-  if (!signature.includes('trusted comment:') || !signature.includes('untrusted comment:')) {
+  // Tauri writes minisign's text payload as Base64 in .sig; keep that exact
+  // value for the updater manifest while validating the decoded structure.
+  const decoded = Buffer.from(signature, 'base64').toString('utf8');
+  const payload = decoded.includes('trusted comment:') ? decoded : signature;
+  if (!payload.includes('trusted comment:') || !payload.includes('untrusted comment:')) {
     throw Error('Invalid minisign signature');
   }
   const url = `https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(path.basename(archive))}`;

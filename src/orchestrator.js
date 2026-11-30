@@ -5,6 +5,9 @@ export const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 export class ConversationLimitError extends Error {
   constructor() { super('ChatGPT 대화 길이 한도 도달'); this.name = 'ConversationLimitError'; }
 }
+export class LoginRequiredError extends Error {
+  constructor() { super('Brave 창에서 ChatGPT에 로그인하면 자동으로 이어서 재시도합니다.'); this.name = 'LoginRequiredError'; }
+}
 export function isConversationLimitMessage(text = '') {
   const value = String(text).trim().slice(0, 500);
   return /(?:대화|채팅).{0,36}(?:최대 길이|길이 제한|길이 한도)|(?:최대 길이|길이 제한|길이 한도).{0,36}(?:도달|초과|대화|채팅)|(?:conversation).{0,64}(?:maximum length|length limit)|(?:maximum length|length limit).{0,64}(?:conversation)/i.test(value);
@@ -17,6 +20,7 @@ export function validateConfig(cfg) {
   if (!cfg.selectors?.projectNewChat || !cfg.selectors?.composer || !cfg.selectors?.sendButton || !cfg.selectors?.assistantMessage) throw Error('필수 selectors 설정이 없습니다.');
   if (!Number.isInteger(cfg.maxMessagesPerChat) || (cfg.maxMessagesPerChat !== 0 && cfg.maxMessagesPerChat < 2)) throw Error('maxMessagesPerChat은 0(제한 없음) 또는 최소 2입니다.');
   if (!Number.isInteger(cfg.maxTurnsPerBranch) || cfg.maxTurnsPerBranch < 0) throw Error('maxTurnsPerBranch는 0 이상 정수입니다.');
+  if (cfg.retryDelayMs !== undefined && (!Number.isInteger(cfg.retryDelayMs) || cfg.retryDelayMs < 1000)) throw Error('retryDelayMs는 1000 이상 정수입니다.');
   const hosts = cfg.allowedHosts ?? ['chatgpt.com'];
   for (const branch of cfg.branches) {
     if (!branch.projectUrl || branch.projectUrl.includes('REPLACE_ME')) throw Error(`${branch.name}: 실제 프로젝트 URL을 입력하세요.`);
@@ -56,16 +60,50 @@ export class SessionRunner {
     await editor.waitFor({ state: 'visible', timeout: 30000 });
     return editor;
   }
-  async openNewChat(page, branch) {
+  async openNewChat(page, branch, record) {
     await page.goto(branch.projectUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    if (/^\/(?:auth|login)(?:\/|$)/i.test(new URL(page.url()).pathname)) throw new LoginRequiredError();
     validateHost(page.url(), this.cfg);
+    const projectId = new URL(branch.projectUrl).pathname.match(/^\/g\/([^/]+)/)?.[1];
+    const conversationSelector = this.cfg.selectors.projectConversationLink;
+    if (projectId && conversationSelector) {
+      const selector = this.cfg.selectors.showMoreConversations;
+      if (selector) {
+        const more = page.locator(selector).first();
+        if (await more.isVisible().catch(() => false)) await more.click().catch(() => {});
+      }
+      const links = await page.locator(conversationSelector).evaluateAll(nodes => nodes.map(node => ({
+        href: node.href || node.getAttribute('href') || '',
+        title: (node.innerText || node.getAttribute('aria-label') || node.getAttribute('title') || '').trim()
+      })));
+      const prefix = `/g/${projectId}/c/`;
+      const match = links.find(item => item.title.includes(branch.name) && new URL(item.href, page.url()).pathname.startsWith(prefix));
+      if (match) {
+        await page.goto(new URL(match.href, page.url()).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        validateHost(page.url(), this.cfg);
+        record.url = page.url();
+        record.messages = 0;
+        record.phase = 'handoff';
+        this.state.save();
+        await this.composer(page);
+        this.say(branch, `기존 프로젝트 대화 이어서 열기 (${match.title})`);
+        return true;
+      }
+    }
     // Never use the global New Chat button. Only a verified project-scoped selector is accepted.
     const button = page.locator(this.cfg.selectors.projectNewChat).first();
     await button.waitFor({ state: 'visible', timeout: 15000 });
     await button.click();
+    validateHost(page.url(), this.cfg);
+    if (!new URL(page.url()).pathname.includes('/c/')) throw Error('프로젝트 안의 새 대화 주소를 확인할 수 없습니다. 다른 채팅으로 이동하지 않았습니다.');
+    record.url = page.url();
+    record.messages = 0;
+    record.phase = 'intro';
+    this.state.save();
     await this.composer(page);
     validateHost(page.url(), this.cfg);
     this.say(branch, '프로젝트 전용 새 채팅 열기');
+    return false;
   }
   async hasLengthLimit(page) {
     const { selectors: s } = this.cfg;
@@ -169,38 +207,54 @@ export class SessionRunner {
     let turn = 0;
     try {
       while (!this.stopping && (this.cfg.maxTurnsPerBranch === 0 || turn < this.cfg.maxTurnsPerBranch)) {
-        if (!record.url || (this.cfg.maxMessagesPerChat > 0 && record.messages >= this.cfg.maxMessagesPerChat)) {
-          await this.openNewChat(page, branch);
-          record.url = page.url();
-          record.messages = 0;
-          record.phase = 'intro';
-          this.state.save();
-        } else {
-          await page.goto(record.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-          validateHost(page.url(), this.cfg);
-          if (await this.hasLengthLimit(page)) {
-            await this.removeExhaustedChat(page, branch, record);
-            continue;
-          }
-          await this.composer(page);
-        }
-        const message = record.phase === 'intro' ? (branch.introMessage || branch.name)
-          : record.phase === 'handoff' ? branch.handoffMessage : branch.followupMessage;
         try {
+          if (!record.url || (this.cfg.maxMessagesPerChat > 0 && record.messages >= this.cfg.maxMessagesPerChat)) {
+            await this.openNewChat(page, branch, record);
+          } else {
+            await page.goto(record.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+            validateHost(page.url(), this.cfg);
+            if (await this.hasLengthLimit(page)) {
+              await this.removeExhaustedChat(page, branch, record);
+              continue;
+            }
+            await this.composer(page);
+          }
+          const message = record.phase === 'intro' ? (branch.introMessage || branch.name)
+            : record.phase === 'handoff' ? branch.handoffMessage : branch.followupMessage;
           await this.dispatch(page, branch, record, message);
           turn++;
+          record.retryCount = 0;
+          record.error = null;
+          this.state.save();
+          if (!this.stopping && this.cfg.betweenMessagesMs) await this.sleep(this.cfg.betweenMessagesMs);
         } catch (err) {
-          if (!(err instanceof ConversationLimitError)) throw err;
-          await this.removeExhaustedChat(page, branch, record);
-          continue;
+          let failure = err;
+          if (err instanceof ConversationLimitError) {
+            try {
+              await this.removeExhaustedChat(page, branch, record);
+              continue;
+            } catch (removeError) { failure = removeError; }
+          }
+          record.error = String(failure.message || failure);
+          const unsafeToRetry = /대화 길이 한도가 화면에|프로젝트 제거|메뉴를 찾지 못했습니다|제거 선택자/.test(record.error);
+          if (record.pending || unsafeToRetry) {
+            record.paused = true;
+            this.state.save();
+            this.say(branch, `${record.pending ? '안전 정지: 전송 여부를 확인할 수 없어 중복 전송을 막았습니다.' : '안전 정지: 대화 교체 단계를 확인할 수 없습니다.'} (${record.error})`);
+            break;
+          }
+          record.paused = false;
+          record.retryCount = (record.retryCount || 0) + 1;
+          record.lastRetryAt = new Date().toISOString();
+          this.state.save();
+          const base = this.cfg.retryDelayMs || 15000;
+          const delay = failure instanceof LoginRequiredError ? 60000 : Math.min(base * (2 ** Math.min(record.retryCount - 1, 5)), 300000);
+          this.say(branch, failure instanceof LoginRequiredError
+            ? `ChatGPT 로그인 대기 중. Brave 창에서 로그인하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
+            : `화면/네트워크 오류 후 ${Math.round(delay / 1000)}초 뒤 재시도 ${record.retryCount}회: ${record.error}`);
+          if (!this.stopping) await this.sleep(delay);
         }
-        if (!this.stopping && this.cfg.betweenMessagesMs) await this.sleep(this.cfg.betweenMessagesMs);
       }
-    } catch (err) {
-      record.paused = true;
-      record.error = String(err.message || err);
-      this.state.save();
-      this.say(branch, `정지: ${record.error}`);
     } finally {
       await page.close();
     }

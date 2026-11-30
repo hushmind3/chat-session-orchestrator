@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde_json::{json, Value};
-use std::{fs, fs::OpenOptions, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex};
+use std::{fs, fs::OpenOptions, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex};
 use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Default)]
-struct AppState { worker: Mutex<Option<Child>> }
+struct AppState { worker: Mutex<Option<Child>>, awake: Mutex<Option<Child>> }
 
 const DEFAULT_CONFIG: &str = include_str!("../../config.example.json");
 
@@ -40,7 +40,13 @@ fn running(state: &AppState) -> Result<bool, String> {
     match guard.as_mut() {
         None => Ok(false),
         Some(child) => match child.try_wait().map_err(|e| e.to_string())? {
-            Some(_) => { *guard = None; Ok(false) }
+            Some(_) => {
+                *guard = None;
+                if let Ok(mut awake) = state.awake.lock() {
+                    if let Some(mut child) = awake.take() { let _ = child.kill(); let _ = child.wait(); }
+                }
+                Ok(false)
+            }
             None => Ok(true),
         },
     }
@@ -65,9 +71,8 @@ fn save_config(app: tauri::AppHandle, state: tauri::State<AppState>, config: Val
     atomic_write(&config_file(&app)?, &config)
 }
 
-#[tauri::command]
-fn start_automation(app: tauri::AppHandle, state: tauri::State<AppState>, login: bool) -> Result<(), String> {
-    if running(&state)? { return Err("이미 실행 중입니다.".into()); }
+fn start_worker(app: &tauri::AppHandle, state: &AppState, login: bool) -> Result<(), String> {
+    if running(state)? { return Err("이미 실행 중입니다.".into()); }
     let config_path = ensure_config(&app)?;
     let config = read_json(&config_path)?;
     if !login {
@@ -81,10 +86,11 @@ fn start_automation(app: tauri::AppHandle, state: tauri::State<AppState>, login:
     let resource = app.path().resource_dir().map_err(|e| e.to_string())?;
     let script = resource.join("resources/runner/src/index.js");
     let browsers = resource.join("resources/browsers");
+    let node_libs = resource.join("resources/node-lib");
     // Tauri manages a platform-specific, architecture-matched Node sidecar.
     let node = app.path().resolve_external_bin("node").map_err(|e| e.to_string())?;
-    if !script.is_file() || !node.is_file() || !browsers.is_dir() {
-        return Err("실행 파일 또는 브라우저 리소스가 빠졌습니다. 완성된 앱 번들을 설치하세요.".into());
+    if !script.is_file() || !node.is_file() {
+        return Err("실행 파일 또는 자동화 코드가 빠졌습니다. 완성된 앱 번들을 설치하세요.".into());
     }
     let log_file = base.join("orchestrator.log");
     let out = OpenOptions::new().create(true).append(true).open(&log_file).map_err(|e| e.to_string())?;
@@ -92,12 +98,35 @@ fn start_automation(app: tauri::AppHandle, state: tauri::State<AppState>, login:
     let mut command = Command::new(node);
     command.arg(script).current_dir(&base)
         .env("ORCHESTRATOR_CONFIG", &config_path)
-        .env("PLAYWRIGHT_BROWSERS_PATH", browsers)
         .stdout(Stdio::from(out)).stderr(Stdio::from(err));
+    #[cfg(target_os = "macos")]
+    if node_libs.is_dir() {
+        let mut library_path = node_libs.into_os_string();
+        if let Some(existing) = std::env::var_os("DYLD_LIBRARY_PATH") {
+            library_path.push(":");
+            library_path.push(existing);
+        }
+        command.env("DYLD_LIBRARY_PATH", library_path);
+    }
+    if browsers.is_dir() { command.env("PLAYWRIGHT_BROWSERS_PATH", browsers); }
     if login { command.arg("--login"); }
     let child = command.spawn().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        // Keep the Mac awake while the unattended browser worker is alive; allow the display to sleep.
+        let awake = Command::new("/usr/bin/caffeinate")
+            .args(["-i", "-w", &child.id().to_string()])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn().ok();
+        *state.awake.lock().map_err(|e| e.to_string())? = awake;
+    }
     *state.worker.lock().map_err(|e| e.to_string())? = Some(child);
     Ok(())
+}
+
+#[tauri::command]
+fn start_automation(app: tauri::AppHandle, state: tauri::State<AppState>, login: bool) -> Result<(), String> {
+    start_worker(&app, &state, login)
 }
 
 #[tauri::command]
@@ -113,6 +142,28 @@ fn stop_automation(state: tauri::State<AppState>) -> Result<(), String> {
         #[cfg(not(unix))] { child.kill().map_err(|e| e.to_string())?; }
     }
     Ok(())
+}
+
+fn stop_worker(state: &AppState) {
+    if let Ok(mut guard) = state.worker.lock() {
+        if let Some(child) = guard.as_mut() {
+            #[cfg(unix)] unsafe { let _ = libc::kill(child.id() as i32, libc::SIGINT); }
+            #[cfg(not(unix))] { let _ = child.kill(); }
+        }
+    }
+}
+
+fn read_log_tail(path: &Path, max_lines: usize) -> String {
+    let Ok(mut file) = fs::File::open(path) else { return String::new(); };
+    let Ok(size) = file.metadata().map(|m| m.len()) else { return String::new(); };
+    let start = size.saturating_sub(64 * 1024);
+    if file.seek(SeekFrom::Start(start)).is_err() { return String::new(); }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() { return String::new(); }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().rev().take(max_lines).collect();
+    lines.reverse();
+    lines.join("\n")
 }
 
 #[tauri::command]
@@ -142,17 +193,34 @@ async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>
 fn get_status(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<Value, String> {
     let dir = user_dir(&app)?;
     let sessions = read_json(&dir.join("state/session-state.json")).unwrap_or_else(|_| json!({}));
-    let log = fs::read_to_string(dir.join("orchestrator.log")).unwrap_or_default();
-    let lines: Vec<&str> = log.lines().rev().take(60).collect();
-    let log = lines.into_iter().rev().collect::<Vec<&str>>().join("\n");
-    Ok(json!({ "running": running(&state)?, "sessions": sessions, "log": log, "version": app.package_info().version.to_string() }))
+    let log = read_log_tail(&dir.join("orchestrator.log"), 60);
+    let is_running = running(&state)?;
+    let preventing_sleep = if is_running {
+        state.awake.lock().ok().and_then(|mut guard| guard.as_mut().map(|child| child.try_wait().map(|result| result.is_none()).unwrap_or(false))).unwrap_or(false)
+    } else { false };
+    Ok(json!({ "running": is_running, "preventingSleep": preventing_sleep, "sessions": sessions, "log": log, "version": app.package_info().version.to_string() }))
 }
 
 fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let config_path = ensure_config(&handle).map_err(std::io::Error::other)?;
+            let config = read_json(&config_path).map_err(std::io::Error::other)?;
+            if config.get("autoStart").and_then(Value::as_bool).unwrap_or(false) {
+                let state = app.state::<AppState>();
+                start_worker(&handle, &state, false).map_err(std::io::Error::other)?;
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![load_config, save_config, start_automation, stop_automation, get_status, check_for_update, install_update])
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                stop_worker(&window.app_handle().state::<AppState>());
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Chat Session Orchestrator");
 }

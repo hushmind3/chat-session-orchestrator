@@ -34,11 +34,12 @@ jobs:
           HOST=$(rustc --print host-tuple)
           echo "Building on $HOST"
           test "$HOST" = 'aarch64-apple-darwin'
-          mkdir -p src-tauri/binaries src-tauri/resources/runner src-tauri/resources/browsers
-          cp "$(command -v node)" "src-tauri/binaries/node-$HOST"
+          NODE_BIN=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$(command -v node)")
+          mkdir -p src-tauri/binaries src-tauri/resources/runner src-tauri/resources/node-lib
+          cp "$NODE_BIN" "src-tauri/binaries/node-$HOST"
           chmod +x "src-tauri/binaries/node-$HOST"
+          python3 scripts/bundle-node-libs.py "$NODE_BIN" src-tauri/resources/node-lib
           cp -R src package.json node_modules src-tauri/resources/runner/
-          PLAYWRIGHT_BROWSERS_PATH="$PWD/src-tauri/resources/browsers" npx playwright install --no-shell chromium
       - name: Generate app icon
         run: |
           python3 scripts/make-icon.py
@@ -51,10 +52,10 @@ jobs:
           set -euo pipefail
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "Signing key present: generating updater archives and signatures"
-            npx --yes @tauri-apps/cli@^2 build --bundles dmg --config src-tauri/updater-bundle.conf.json
+            npx --yes @tauri-apps/cli@^2 build --bundles app,dmg --config src-tauri/updater-bundle.conf.json
           else
             echo "::warning::Missing TAURI_SIGNING_PRIVATE_KEY; building a DMG without automatic updater artifacts."
-            npx --yes @tauri-apps/cli@^2 build --bundles dmg
+            npx --yes @tauri-apps/cli@^2 build --bundles app,dmg
           fi
       - name: Validate macOS app signature and disk image
         shell: bash
