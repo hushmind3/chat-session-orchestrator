@@ -32,13 +32,16 @@ test('기존 브라우저 프로필을 요청했으나 없으면 새 폴더를 �
 
 test('Chrome CDP 연결은 기존 기본 컨텍스트를 쓰고 연결만 끊음', async () => {
   let disconnected = false;
+  let connectOptions;
   const context = { close() { throw Error('기존 Chrome 컨텍스트를 닫으면 안 됩니다.'); } };
   const browser = { contexts: () => [context], close: async () => { disconnected = true; } };
-  const session = await connectBrowserOverCDP({ connectOverCDP: async endpoint => {
+  const session = await connectBrowserOverCDP({ connectOverCDP: async (endpoint, options) => {
     assert.equal(endpoint, 'http://127.0.0.1:9222');
+    connectOptions = options;
     return browser;
   } }, 'http://127.0.0.1:9222', { readFile: async () => { throw Error('no discovery file'); } });
   assert.equal(session.context, context);
+  assert.equal(connectOptions.timeout, 0, 'Chrome 권한 승인을 기다릴 때 연결 시도 횟수를 늘리지 않아야 함');
   assert.equal(disconnected, false);
   await session.close();
   assert.equal(disconnected, true);

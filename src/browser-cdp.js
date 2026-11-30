@@ -51,10 +51,13 @@ export async function resolveBrowserCDPEndpoint(endpoint, {
 
 export async function connectBrowserOverCDP(chromium, endpoint, options = {}) {
   const cdpEndpoint = await resolveBrowserCDPEndpoint(endpoint, options);
-  if (cdpEndpoint.startsWith('ws:')) console.log('Chrome 원격 디버깅 WebSocket 연결 중. Chrome의 허용 창이 뜨면 승인하세요.');
+  if (cdpEndpoint.startsWith('ws:')) console.log('Chrome 원격 디버깅 연결 승인 대기 중. Chrome의 허용 창에서 승인하면 세션 작업을 시작합니다.');
   let browser;
   try {
-    browser = await chromium.connectOverCDP(cdpEndpoint, { timeout: 90000 });
+    // Chrome 144+ asks for approval for every external debugging session.
+    // Keep this single connection attempt pending while the user is away so
+    // a 90-second timeout does not force another approval dialog on restart.
+    browser = await chromium.connectOverCDP(cdpEndpoint, { timeout: 0 });
   } catch (error) {
     throw Error(`Chrome 원격 디버깅 연결 실패 (${cdpEndpoint}). Chrome의 원격 디버깅 설정과 허용 창을 확인한 뒤 다시 시작하세요. ${error.message}`);
   }

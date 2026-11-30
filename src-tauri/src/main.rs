@@ -221,6 +221,16 @@ fn main() {
         .manage(AppState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![load_config, save_config, start_automation, stop_automation, get_status, check_for_update, install_update])
+        .setup(|app| {
+            let app_handle = app.handle();
+            let config = read_json(&ensure_config(&app_handle).map_err(std::io::Error::other)?)
+                .map_err(std::io::Error::other)?;
+            if config.get("autoStart").and_then(Value::as_bool) == Some(true) {
+                let state = app.state::<AppState>();
+                start_worker(&app_handle, state.inner(), false).map_err(std::io::Error::other)?;
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 stop_worker(&window.app_handle().state::<AppState>());
