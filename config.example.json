@@ -1,5 +1,5 @@
 {
-  "browser": { "headless": false, "channel": "brave", "userDataDir": ".playwright-profile" },
+  "browser": { "headless": false, "channel": "chrome", "userDataDir": ".playwright-profile" },
   "allowedHosts": ["chatgpt.com"],
   "dryRun": true,
   "autoStart": false,
@@ -11,7 +11,7 @@
   "maxTurnsPerBranch": 0,
   "maxMessagesPerChat": 0,
   "selectors": {
-    "projectNewChat": "button[aria-label='New chat in project'], button[aria-label='프로젝트에서 새 채팅'], button:has-text('New chat in project'), button:has-text('프로젝트에서 새 채팅')",
+    "projectNewChat": "button[aria-label='New chat in project'], button[aria-label='프로젝트에서 새 채팅'], button[aria-label*='에서 새 채팅'], button:has-text('New chat in project'), button:has-text('프로젝트에서 새 채팅')",
     "projectConversationLink": "a[href*='/g/g-p-'][href*='/c/'], a[href*='/c/']",
     "showMoreConversations": "button:has-text('더 보기'), button:has-text('Show more')",
     "loginRequiredIndicator": "a[href*='/auth/login'], a[href*='/log-in'], button:has-text('Log in'), button:has-text('Sign up'), button:has-text('로그인'), button:has-text('가입')",

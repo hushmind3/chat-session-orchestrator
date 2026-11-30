@@ -149,7 +149,7 @@ test('Cloudflare 확인 중 페이지를 다시 탐색하지 않고 대기', { t
     assert.equal(state.get('브랜치1').paused,false);
     assert.equal(state.get('브랜치1').retryCount,undefined);
     assert.equal(requests,1,'challenge 대기 중 페이지를 다시 탐색하지 않아야 함');
-    assert.ok(logs.some(line=>line.includes('Cloudflare 확인 대기 중')));
+    assert.ok(logs.some(line=>line.includes('웹사이트 보안 확인 대기 중')));
     assert.ok(!logs.some(line=>line.includes('지시 전송')));
   } finally {
     if(ctx) await ctx.close();
@@ -186,7 +186,7 @@ test('Cloudflare 확인이 끝나면 같은 실행에서 프로젝트 작업을 
     assert.equal(requests,2,'확인 화면 이후에만 프로젝트를 다시 열어야 함');
     assert.equal(state.get('브랜치1').messages,1);
     assert.equal(state.get('브랜치1').phase,'handoff');
-    assert.ok(logs.some(line=>line.includes('Cloudflare 확인 완료')));
+    assert.ok(logs.some(line=>line.includes('웹사이트 보안 확인 완료')));
   } finally {
     if(ctx) await ctx.close();
     await new Promise(resolve=>server.close(resolve));

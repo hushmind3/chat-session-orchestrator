@@ -11,13 +11,17 @@ test('Brave를 우선 사용하는 Mac 실행 경로를 찾음', () => {
   assert.equal(found, actual);
 });
 
-test('system 프로필 설정은 기존 Brave 사용자 데이터 경로를 선택', () => {
+test('system 프로필 설정은 브라우저 채널에 맞는 기존 사용자 데이터 경로를 선택', () => {
   const home = '/Users/example';
   const expected = path.join(home, 'Library/Application Support/BraveSoftware/Brave-Browser');
   const found = resolveBrowserUserDataDir({ channel: 'brave', userDataDir: 'system' }, {
     platform: 'darwin', home, exists: value => value === path.join(expected, 'Local State')
   });
   assert.equal(found, expected);
+  const chrome = path.join(home, 'Library/Application Support/Google/Chrome');
+  assert.equal(resolveBrowserUserDataDir({ channel: 'chrome', userDataDir: 'system' }, {
+    platform: 'darwin', home, exists: value => value === path.join(chrome, 'Local State')
+  }), chrome);
 });
 
 test('기존 브라우저 프로필을 요청했으나 없으면 새 폴더를 만들지 않고 실패 처리', () => {

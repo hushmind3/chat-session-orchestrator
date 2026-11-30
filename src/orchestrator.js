@@ -9,7 +9,7 @@ export class LoginRequiredError extends Error {
   constructor() { super('브라우저에서 ChatGPT 로그인이 필요합니다. 로그인하면 자동으로 이어서 재시도합니다.'); this.name = 'LoginRequiredError'; }
 }
 export class BrowserChallengeError extends Error {
-  constructor() { super('브라우저에서 Cloudflare 보안 확인을 완료하면 자동으로 이어서 재시도합니다.'); this.name = 'BrowserChallengeError'; }
+  constructor() { super('ChatGPT 웹사이트 보안 확인이 필요합니다. 브라우저에서 확인을 마치면 자동으로 이어서 진행합니다.'); this.name = 'BrowserChallengeError'; }
 }
 const CHALLENGE_TITLE = /just a moment|잠시만 기다리십시오|checking your browser|verify you are human/i;
 export function isConversationLimitMessage(text = '') {
@@ -106,7 +106,7 @@ export class SessionRunner {
   async waitForChallengeResolution(page, branch) {
     if (!this.challengeWait) {
       this.challengeWait = (async () => {
-        this.say(branch, 'Cloudflare 확인 대기 중. 확인 페이지를 유지하며 다른 브랜치도 함께 대기합니다.');
+        this.say(branch, '웹사이트 보안 확인 대기 중. 확인 페이지를 유지합니다.');
         while (!this.stopping) {
           await this.sleep(2000);
           if (this.stopping) return false;
@@ -303,7 +303,7 @@ export class SessionRunner {
     record.lastReplyLength = reply.length;
     this.state.save();
   }
-  async runBranch(branch) {
+  async runBranch(branch, startupDelayMs = 0) {
     const record = this.state.get(branch.name);
     if (record.paused || record.pending) {
       this.say(branch, '일시 정지/미확인 전송 상태 — 재전송하지 않음');
@@ -313,6 +313,8 @@ export class SessionRunner {
       this.say(branch, `DRY RUN: ${record.url ? '기존 채팅' : '프로젝트 내 새 채팅'} / 자동 전송 없음`);
       return;
     }
+    if (startupDelayMs) await this.sleep(startupDelayMs);
+    if (this.stopping) return;
     const page = await this.context.newPage();
     let turn = 0;
     try {
@@ -361,7 +363,7 @@ export class SessionRunner {
             if (await this.waitForChallengeResolution(page, branch)) {
               record.error = null;
               this.state.save();
-              this.say(branch, 'Cloudflare 확인 완료. 세션 작업을 재개합니다.');
+              this.say(branch, '웹사이트 보안 확인 완료. 세션 작업을 재개합니다.');
               continue;
             }
             break;
@@ -383,5 +385,9 @@ export class SessionRunner {
       await page.close();
     }
   }
-  async run() { await Promise.all(this.cfg.branches.map(branch => this.runBranch(branch))); }
+  async run() {
+    // Avoid hitting ChatGPT's project page with four simultaneous cold loads,
+    // which can trigger its human verification challenge for the whole session.
+    await Promise.all(this.cfg.branches.map((branch, index) => this.runBranch(branch, index * 2000)));
+  }
 }

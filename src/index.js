@@ -20,15 +20,18 @@ export function resolveBrowserExecutable(browser, { platform = process.platform,
 
 export function resolveBrowserUserDataDir(browser, { platform = process.platform, home = process.env.HOME || '', root = process.cwd(), exists = fs.existsSync } = {}) {
   if (browser.userDataDir !== 'system') return path.resolve(root, browser.userDataDir || '.playwright-profile');
-  const candidates = platform === 'darwin' ? [
+  const browserName = browser.channel === 'brave' ? 'BraveSoftware/Brave-Browser' : 'Google/Chrome';
+  const candidates = platform === 'darwin' ? browser.channel === 'brave' ? [
     path.join(home, 'Library/Application Support/BraveSoftware/Brave-Browser'),
     path.join(home, 'Library/Application Support/BraveSoftware/Brave-Browser-Beta'),
     path.join(home, 'Library/Application Support/BraveSoftware/Brave-Browser-Nightly')
-  ] : platform === 'win32' ? [
-    path.join(process.env.LOCALAPPDATA || '', 'BraveSoftware/Brave-Browser/User Data')
+  ] : [path.join(home, 'Library/Application Support/Google/Chrome')] : platform === 'win32' ? [
+    browser.channel === 'brave'
+      ? path.join(process.env.LOCALAPPDATA || '', 'BraveSoftware/Brave-Browser/User Data')
+      : path.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data'),
   ] : [
-    path.join(home, '.config/BraveSoftware/Brave-Browser'),
-    path.join(home, '.config/BraveSoftware/Brave-Browser-Beta')
+    path.join(home, '.config', browserName),
+    ...(browser.channel === 'brave' ? [path.join(home, '.config/BraveSoftware/Brave-Browser-Beta')] : [])
   ];
   return candidates.find(candidate => exists(path.join(candidate, 'Local State'))) || null;
 }
@@ -42,7 +45,9 @@ export async function main() {
   const loginOnly = process.argv.includes('--login');
   if (!loginOnly) validateConfig(cfg);
   const { chromium } = await import('playwright');
-  const chromeEndpoint = browser.remoteDebuggingEndpoint || await discoverChromeRemoteDebuggingEndpoint();
+  // Chrome changes its browser WebSocket ID after restart. Prefer the live
+  // DevToolsActivePort file over an endpoint saved by an older app session.
+  const chromeEndpoint = await discoverChromeRemoteDebuggingEndpoint() || browser.remoteDebuggingEndpoint;
   const attached = chromeEndpoint
     ? await connectBrowserOverCDP(chromium, chromeEndpoint)
     : null;
