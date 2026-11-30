@@ -61,6 +61,7 @@ test('실제 Chromium에서 프로젝트 새 채팅, 네 탭 병렬, 답변 감�
   let ctx;
   try {
     ctx = await chromium.launchPersistentContext(path.join(dir,'profile'),{ headless:true });
+    ctx.on('page', page => page.on('pageerror', error => console.log('BROWSER PAGE ERROR:', error.message)));
     const cfg = {
       allowedHosts:['127.0.0.1'], dryRun:false, pollMs:40, stableMs:150, responseTimeoutMs:7000,
       betweenMessagesMs:0, maxTurnsPerBranch:3, maxMessagesPerChat:2,
@@ -68,10 +69,11 @@ test('실제 Chromium에서 프로젝트 새 채팅, 네 탭 병렬, 답변 감�
       branches:[1,2,3,4].map(i=>({name:'브랜치'+i,projectUrl:'http://127.0.0.1:'+port+'/g/project',introMessage:'브랜치'+i,handoffMessage:'HANDOFF'+i,followupMessage:'NEXT'+i}))
     };
     const state=new FileState(path.join(dir,'state.json'));
-    const runner=new SessionRunner({cfg,context:ctx,state,log:()=>{}});
+    const runner=new SessionRunner({cfg,context:ctx,state,log:line=>console.log("BROWSER TRACE",line)});
     await runner.run();
     for(const branch of cfg.branches){
       const record=state.get(branch.name);
+      console.log("RECORD",branch.name,JSON.stringify(record));
       assert.equal(record.paused,false,record.error);
       assert.equal(record.messages,1);
       assert.equal(record.phase,'handoff');
