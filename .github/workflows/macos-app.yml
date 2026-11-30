@@ -49,14 +49,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APP="src-tauri/target/release/bundle/macos/Chat Session Orchestrator.app"
-          test -d "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv --verbose=2 "$APP" 2>&1
           DMG=$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -type f -print -quit)
           test -n "$DMG"
           hdiutil verify "$DMG"
-          echo "Verified app signature and DMG checksum (Apple notarization NOT configured)."
+          MOUNT=$(mktemp -d "$RUNNER_TEMP/orchestrator-dmg.XXXXXX")
+          trap 'hdiutil detach "$MOUNT" -quiet || true' EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
+          APP="$MOUNT/Chat Session Orchestrator.app"
+          test -d "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1
+          echo "Verified packaged app signature and DMG checksum (Apple notarization NOT configured)."
       - uses: actions/upload-artifact@v4
         with:
           name: chat-session-orchestrator-macos-arm64
