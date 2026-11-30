@@ -184,6 +184,7 @@ test('URL이 프로젝트 주소에 남아 있어도 로그인 버튼이 보이�
 test('로그인 CTA가 잠깐 보여도 프로젝트 대화 목록이 있으면 로그인 상태로 판단', async () => {
   const f = fixture();
   f.context.loginActionVisible = true;
+  f.context.loginIndicatorVisible = true;
   f.context.composerVisible = false;
   f.context.links = [{ title: '브랜치3 실행 신뢰성 개선', href: 'https://chatgpt.com/g/g-p-project/c/123' }];
   const page = await f.context.newPage();

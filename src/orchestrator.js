@@ -86,18 +86,20 @@ export class SessionRunner {
         return visible && /log\s*in|sign\s*in|sign\s*up|로그인|가입/i.test(label);
       }));
     } catch { /* Non-DOM test adapters may not expose evaluateAll. */ }
+    let authenticatedUiEvidence = false;
     if (loginActionVisible) {
       // ChatGPT can briefly render sign-in controls while hydrating a logged-in
       // project page. Existing project conversations are stronger evidence of
       // an authenticated session than a transient CTA in the shared sidebar.
       const projectConversationCount = await page.locator('a[href*="/g/g-p-"][href*="/c/"], a[href*="/c/"]').count().catch(() => 0);
       const composerVisible = await page.locator(this.cfg.selectors.composer).first().isVisible().catch(() => false);
-      if (!projectConversationCount && !composerVisible) throw new LoginRequiredError();
+      authenticatedUiEvidence = projectConversationCount > 0 || composerVisible;
+      if (!authenticatedUiEvidence) throw new LoginRequiredError();
     }
     // Existing app-data configs are intentionally preserved during upgrades,
     // so apply the default even when an older config has no such selector yet.
     const indicator = this.cfg.selectors.loginRequiredIndicator || DEFAULT_LOGIN_INDICATOR;
-    if (indicator && await page.locator(indicator).first().isVisible().catch(() => false)) {
+    if (!authenticatedUiEvidence && indicator && await page.locator(indicator).first().isVisible().catch(() => false)) {
       throw new LoginRequiredError();
     }
   }
