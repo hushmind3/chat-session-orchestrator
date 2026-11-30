@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Local desktop control panel; privileged actions are implemented in Rust commands only.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

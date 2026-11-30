@@ -1,0 +1,50 @@
+name: macOS App
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'desktop/**'
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'config.example.json'
+      - '.github/workflows/macos-app.yml'
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies and test JS
+        run: |
+          npm install --no-audit --no-fund
+          npm run check
+          npm test
+      - name: Prepare bundled Node and browser for Apple Silicon
+        run: |
+          HOST=$(rustc --print host-tuple)
+          echo "Building on $HOST"
+          test "$HOST" = 'aarch64-apple-darwin'
+          mkdir -p src-tauri/binaries src-tauri/resources/runner src-tauri/resources/browsers
+          cp "$(command -v node)" "src-tauri/binaries/node-$HOST"
+          chmod +x "src-tauri/binaries/node-$HOST"
+          cp -R src package.json node_modules src-tauri/resources/runner/
+          PLAYWRIGHT_BROWSERS_PATH="$PWD/src-tauri/resources/browsers" npx playwright install --no-shell chromium
+      - name: Generate app icon
+        run: |
+          python3 scripts/make-icon.py
+          npx --yes @tauri-apps/cli@^2 icon src-tauri/icons/base.png
+      - name: Build self-contained Mac desktop installer
+        run: npx --yes @tauri-apps/cli@^2 build --bundles dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-session-orchestrator-macos-arm64
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 30

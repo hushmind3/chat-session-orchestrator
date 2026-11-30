@@ -1,0 +1,15 @@
+[package]
+name = "chat-session-orchestrator"
+version = "0.3.0"
+description = "Four-session ChatGPT Project orchestration desktop app"
+authors = ["chat-session-orchestrator contributors"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
