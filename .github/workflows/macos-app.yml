@@ -11,6 +11,9 @@ on:
       - '.github/workflows/macos-app.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-macos:
     runs-on: macos-15
@@ -42,9 +45,49 @@ jobs:
           npx --yes @tauri-apps/cli@^2 icon src-tauri/icons/base.png
       - name: Build self-contained Mac desktop installer
         run: npx --yes @tauri-apps/cli@^2 build --bundles dmg
+      - name: Validate macOS app signature and disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="src-tauri/target/release/bundle/macos/Chat Session Orchestrator.app"
+          test -d "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1
+          DMG=$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -type f -print -quit)
+          test -n "$DMG"
+          hdiutil verify "$DMG"
+          echo "Verified app signature and DMG checksum (Apple notarization NOT configured)."
       - uses: actions/upload-artifact@v4
         with:
           name: chat-session-orchestrator-macos-arm64
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 30      - name: Publish verified app in GitHub Releases
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=v0.3.1
+          DMG=$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -type f -print -quit)
+          test -n "$DMG"
+          shasum -a 256 "$DMG" | sed "s#  .*/#  #" > SHA256SUMS.txt
+          cat > release-notes.md <<'EOF'
+          macOS Apple Silicon (M1/M2/M3/M4) Tauri desktop package.
+
+          - Ad-hoc code signed and verified in CI.
+          - The DMG image is checksum-verified before publishing.
+          - **Not Apple Developer ID signed or notarized.** macOS Gatekeeper may still block the app on first launch.
+          - If you trust this exact repository build, first try System Settings → Privacy & Security → Open Anyway.
+          - See README for the targeted terminal workaround if macOS still reports "app is damaged".
+          - ChatGPT live UI automation has not yet been end-to-end tested in an authenticated user session.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" "$DMG" SHA256SUMS.txt --target "$GITHUB_SHA" \
+              --title "Chat Session Orchestrator v0.3.1 (macOS ARM64)" \
+              --notes-file release-notes.md
+          fi
+          gh release view "$TAG" --json url,assets
