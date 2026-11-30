@@ -62,7 +62,8 @@ jobs:
           name: chat-session-orchestrator-macos-arm64
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
-          retention-days: 30      - name: Publish verified app in GitHub Releases
+          retention-days: 30
+      - name: Publish verified app in GitHub Releases
         if: github.ref == 'refs/heads/main'
         shell: bash
         env:
