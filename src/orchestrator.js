@@ -117,7 +117,23 @@ export class SessionRunner {
     }
     // Never use the global New Chat button. Only a verified project-scoped selector is accepted.
     const button = page.locator(this.cfg.selectors.projectNewChat).first();
-    await button.waitFor({ state: 'visible', timeout: 15000 });
+    try {
+      await button.waitFor({ state: 'visible', timeout: 15000 });
+    } catch (error) {
+      let actions = [];
+      try {
+        actions = await page.locator('button, a, [role="button"]').evaluateAll(nodes => nodes
+          .filter(node => {
+            const style = window.getComputedStyle(node);
+            return style.display !== 'none' && style.visibility !== 'hidden' && node.getClientRects().length > 0;
+          })
+          .map(node => [node.innerText, node.getAttribute('aria-label'), node.getAttribute('title')].filter(Boolean).join(' ').trim())
+          .filter(label => /log\s*in|sign\s*in|sign\s*up|login|로그인|가입|new chat|새\s*채팅/i.test(label))
+          .slice(0, 8));
+      } catch { /* Keep diagnostics available to non-DOM test adapters. */ }
+      const pagePath = new URL(page.url()).pathname;
+      throw Error(`${error.message} (프로젝트 UI 확인: path=${pagePath}; 브랜치 대화 링크=${actions.filter(x => /브랜치/i.test(x)).length}; 로그인/새 채팅 버튼=${JSON.stringify(actions)})`);
+    }
     await button.click();
     validateHost(page.url(), this.cfg);
     if (!new URL(page.url()).pathname.includes('/c/')) throw Error('프로젝트 안의 새 대화 주소를 확인할 수 없습니다. 다른 채팅으로 이동하지 않았습니다.');
