@@ -1,0 +1,50 @@
+{
+  "browser": {
+    "headless": false,
+    "userDataDir": ".playwright-profile"
+  },
+  "pollMs": 1500,
+  "stableMs": 5500,
+  "responseTimeoutMs": 1200000,
+  "betweenBranchesMs": 2500,
+  "maxCycles": 4,
+  "maxMessagesPerChat": 12,
+  "dryRun": true,
+  "selectors": {
+    "composer": "[contenteditable=\"true\"][data-testid=\"composer-text-input\"], #prompt-textarea",
+    "sendButton": "button[data-testid=\"send-button\"]",
+    "stopButton": "button[data-testid=\"stop-button\"]",
+    "assistantMessage": "[data-message-author-role=\"assistant\"]",
+    "newChat": "a[href$=\"/new\"], button:has-text(\"새 채팅\"), button:has-text(\"New chat\")"
+  },
+  "branches": [
+    {
+      "name": "브랜치1",
+      "projectUrl": "https://chatgpt.com/g/g-p-REPLACE_ME/project",
+      "initialMessage": "브랜치1입니다. 프로젝트 공통 지시문을 먼저 읽고, GitHub의 최신 커밋 및 HANDOFF.md를 확인한 후 이전 세션의 미완료 작업을 이어서 진행하세요.",
+      "followupMessage": "작업이 끝났다고 보고하기 전에 변경 사항을 전수 검사하세요. 하드코딩 제거, 컴포넌트 구조, 프론트엔드 동작, 테스트와 CI 결과를 검증하고 미완료 작업을 이어가세요. 커밋과 HANDOFF.md에 다음 작업을 기록하세요.",
+      "rolloverMessage": "이 프로젝트의 공통 지시문과 GitHub 최신 커밋, HANDOFF.md를 확인하고 이전 채팅 작업을 이어서 진행하세요. 완료 기준에 도달하지 않았으면 바로 다음 작업을 수행하세요."
+    },
+    {
+      "name": "브랜치2",
+      "projectUrl": "https://chatgpt.com/g/g-p-REPLACE_ME/project",
+      "initialMessage": "브랜치2입니다. 프로젝트 공통 지시문을 먼저 읽고, GitHub의 최신 커밋 및 HANDOFF.md를 확인한 후 이전 세션의 미완료 작업을 이어서 진행하세요.",
+      "followupMessage": "작업이 끝났다고 보고하기 전에 변경 사항을 전수 검사하세요. 하드코딩 제거, 컴포넌트 구조, 프론트엔드 동작, 테스트와 CI 결과를 검증하고 미완료 작업을 이어가세요. 커밋과 HANDOFF.md에 다음 작업을 기록하세요.",
+      "rolloverMessage": "이 프로젝트의 공통 지시문과 GitHub 최신 커밋, HANDOFF.md를 확인하고 이전 채팅 작업을 이어서 진행하세요. 완료 기준에 도달하지 않았으면 바로 다음 작업을 수행하세요."
+    },
+    {
+      "name": "브랜치3",
+      "projectUrl": "https://chatgpt.com/g/g-p-REPLACE_ME/project",
+      "initialMessage": "브랜치3입니다. 프로젝트 공통 지시문을 먼저 읽고, GitHub의 최신 커밋 및 HANDOFF.md를 확인한 후 이전 세션의 미완료 작업을 이어서 진행하세요.",
+      "followupMessage": "작업이 끝났다고 보고하기 전에 변경 사항을 전수 검사하세요. 하드코딩 제거, 컴포넌트 구조, 프론트엔드 동작, 테스트와 CI 결과를 검증하고 미완료 작업을 이어가세요. 커밋과 HANDOFF.md에 다음 작업을 기록하세요.",
+      "rolloverMessage": "이 프로젝트의 공통 지시문과 GitHub 최신 커밋, HANDOFF.md를 확인하고 이전 채팅 작업을 이어서 진행하세요. 완료 기준에 도달하지 않았으면 바로 다음 작업을 수행하세요."
+    },
+    {
+      "name": "브랜치4",
+      "projectUrl": "https://chatgpt.com/g/g-p-REPLACE_ME/project",
+      "initialMessage": "브랜치4입니다. 프로젝트 공통 지시문을 먼저 읽고, GitHub의 최신 커밋 및 HANDOFF.md를 확인한 후 이전 세션의 미완료 작업을 이어서 진행하세요.",
+      "followupMessage": "작업이 끝났다고 보고하기 전에 변경 사항을 전수 검사하세요. 하드코딩 제거, 컴포넌트 구조, 프론트엔드 동작, 테스트와 CI 결과를 검증하고 미완료 작업을 이어가세요. 커밋과 HANDOFF.md에 다음 작업을 기록하세요.",
+      "rolloverMessage": "이 프로젝트의 공통 지시문과 GitHub 최신 커밋, HANDOFF.md를 확인하고 이전 채팅 작업을 이어서 진행하세요. 완료 기준에 도달하지 않았으면 바로 다음 작업을 수행하세요."
+    }
+  ]
+}
