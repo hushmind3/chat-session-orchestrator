@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde_json::{json, Value};
-use std::{fs, fs::OpenOptions, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex, thread, time::{Duration, Instant}};
+use std::{fs, fs::OpenOptions, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex, thread, time::{Duration, Instant}};
 use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -17,6 +17,13 @@ fn user_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(user_dir(app)?.join("config.json"))
+}
+fn append_runtime_log(app: &tauri::AppHandle, message: &str) {
+    if let Ok(path) = user_dir(app).map(|dir| dir.join("orchestrator.log")) {
+        if let Ok(mut log) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(log, "[앱] {message}");
+        }
+    }
 }
 fn ensure_config(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let target = config_file(app)?;
@@ -93,6 +100,7 @@ fn start_worker(app: &tauri::AppHandle, state: &AppState, login: bool) -> Result
         return Err("실행 파일 또는 자동화 코드가 빠졌습니다. 완성된 앱 번들을 설치하세요.".into());
     }
     let log_file = base.join("orchestrator.log");
+    let node_display = node.display().to_string();
     let out = OpenOptions::new().create(true).append(true).open(&log_file).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new(node);
@@ -111,6 +119,7 @@ fn start_worker(app: &tauri::AppHandle, state: &AppState, login: bool) -> Result
     if browsers.is_dir() { command.env("PLAYWRIGHT_BROWSERS_PATH", browsers); }
     if login { command.arg("--login"); }
     let child = command.spawn().map_err(|e| e.to_string())?;
+    append_runtime_log(&app, &format!("자동화 작업자 시작 (pid={}, node={node_display})", child.id()));
     #[cfg(target_os = "macos")]
     {
         // Keep the Mac awake while the unattended browser worker is alive; allow the display to sleep.
@@ -225,9 +234,13 @@ fn main() {
             let app_handle = app.handle();
             let config = read_json(&ensure_config(&app_handle).map_err(std::io::Error::other)?)
                 .map_err(std::io::Error::other)?;
-            if config.get("autoStart").and_then(Value::as_bool) == Some(true) {
+            let auto_start = config.get("autoStart").and_then(Value::as_bool) == Some(true);
+            append_runtime_log(&app_handle, &format!("앱 시작: 저장된 자동 시작 설정={auto_start}"));
+            if auto_start {
                 let state = app.state::<AppState>();
-                start_worker(&app_handle, state.inner(), false).map_err(std::io::Error::other)?;
+                if let Err(error) = start_worker(&app_handle, state.inner(), false) {
+                    append_runtime_log(&app_handle, &format!("자동 시작 실패: {error}"));
+                }
             }
             Ok(())
         })
