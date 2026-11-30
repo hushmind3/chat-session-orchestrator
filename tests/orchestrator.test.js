@@ -53,7 +53,7 @@ class FakePage {
       async count() {
         return selector === 'assistant' ? (ctx.chats.get(page.currentUrl)?.replies.length ?? 0) : 1;
       },
-      async evaluateAll() { return selector === 'project-chat-link' ? ctx.links : []; },
+      async evaluateAll() { return selector === 'project-chat-link' ? ctx.links : selector === 'button, a, [role="button"]' ? !!ctx.loginActionVisible : []; },
       async innerText() {
         return ctx.chats.get(page.currentUrl)?.replies.at(-1) ?? '';
       },
@@ -168,7 +168,7 @@ test('로그인 페이지면 지시를 보내지 않고 로그인 대기로 재�
 test('URL이 프로젝트 주소에 남아 있어도 로그인 버튼이 보이면 지시를 보내지 않음', async () => {
   const f = fixture({ turns: 1, rollover: 0 });
   delete f.cfg.selectors.loginRequiredIndicator;
-  f.context.loginIndicatorVisible = true;
+  f.context.loginActionVisible = true;
   f.runner.sleep = async () => { f.runner.stopping = true; };
   await f.runner.runBranch(f.cfg.branches[0]);
   assert.equal(f.context.sent.length, 0);

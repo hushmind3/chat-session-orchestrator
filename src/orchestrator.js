@@ -67,6 +67,16 @@ export class SessionRunner {
       || (/(^|\.)openai\.com$/i.test(url.hostname) && /(?:auth|login|log-in|sign-in)/i.test(url.pathname))) {
       throw new LoginRequiredError();
     }
+    let loginActionVisible = false;
+    try {
+      loginActionVisible = await page.locator('button, a, [role="button"]').evaluateAll(nodes => nodes.some(node => {
+        const style = window.getComputedStyle(node);
+        const visible = style.display !== 'none' && style.visibility !== 'hidden' && node.getClientRects().length > 0;
+        const label = [node.innerText, node.getAttribute('aria-label'), node.getAttribute('title')].filter(Boolean).join(' ');
+        return visible && /log\s*in|sign\s*in|sign\s*up|로그인|가입/i.test(label);
+      }));
+    } catch { /* Non-DOM test adapters may not expose evaluateAll. */ }
+    if (loginActionVisible) throw new LoginRequiredError();
     // Existing app-data configs are intentionally preserved during upgrades,
     // so apply the default even when an older config has no such selector yet.
     const indicator = this.cfg.selectors.loginRequiredIndicator || DEFAULT_LOGIN_INDICATOR;
