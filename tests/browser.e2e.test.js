@@ -121,3 +121,35 @@ test('실제 Chromium에서 로그인 버튼 감지 후 전송 없이 대기', {
     fs.rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test('실제 Chromium에서 Cloudflare 확인 페이지를 감지하고 60초 간격으로 대기', { timeout: 30000 }, async () => {
+  const server = http.createServer((req,res) => {
+    res.writeHead(200, {'content-type':'text/html; charset=utf-8'});
+    res.end('<!doctype html><html><head><title>ChatGPT</title></head><body><script>setTimeout(()=>document.title="잠시만 기다리십시오…",1200)</script></body></html>');
+  });
+  await listen(server);
+  const { port } = server.address();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'chat-session-challenge-'));
+  let ctx;
+  try {
+    ctx = await chromium.launchPersistentContext(path.join(dir,'profile'),{ headless:true });
+    const cfg = {
+      allowedHosts:['127.0.0.1'], dryRun:false, pollMs:20, stableMs:50, responseTimeoutMs:100,
+      betweenMessagesMs:0, maxTurnsPerBranch:1, maxMessagesPerChat:0,
+      selectors:{projectNewChat:'button[data-testid="project-new-chat"]',composer:'#prompt-textarea',sendButton:'button[data-testid="send-button"]',assistantMessage:'[data-message-author-role="assistant"]'},
+      branches:[1,2,3,4].map(i=>({name:'브랜치'+i,projectUrl:'http://127.0.0.1:'+port+'/g/project',introMessage:'브랜치'+i,handoffMessage:'HANDOFF'+i,followupMessage:'NEXT'+i}))
+    };
+    const state=new FileState(path.join(dir,'state.json'));
+    const logs=[];
+    const runner=new SessionRunner({cfg,context:ctx,state,log:line=>logs.push(line),sleepFn:async()=>{runner.stopping=true;}});
+    await runner.runBranch(cfg.branches[0]);
+    assert.equal(state.get('브랜치1').pending,null);
+    assert.equal(state.get('브랜치1').paused,false);
+    assert.ok(logs.some(line=>line.includes('Cloudflare 보안 확인 대기 중')));
+    assert.ok(!logs.some(line=>line.includes('지시 전송')));
+  } finally {
+    if(ctx) await ctx.close();
+    await new Promise(resolve=>server.close(resolve));
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});

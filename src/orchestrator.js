@@ -8,6 +8,9 @@ export class ConversationLimitError extends Error {
 export class LoginRequiredError extends Error {
   constructor() { super('Brave 창에서 ChatGPT에 로그인하면 자동으로 이어서 재시도합니다.'); this.name = 'LoginRequiredError'; }
 }
+export class BrowserChallengeError extends Error {
+  constructor() { super('Brave 창에서 Cloudflare 보안 확인을 완료하면 자동으로 이어서 재시도합니다.'); this.name = 'BrowserChallengeError'; }
+}
 export function isConversationLimitMessage(text = '') {
   const value = String(text).trim().slice(0, 500);
   return /(?:대화|채팅).{0,36}(?:최대 길이|길이 제한|길이 한도)|(?:최대 길이|길이 제한|길이 한도).{0,36}(?:도달|초과|대화|채팅)|(?:conversation).{0,64}(?:maximum length|length limit)|(?:maximum length|length limit).{0,64}(?:conversation)/i.test(value);
@@ -67,6 +70,11 @@ export class SessionRunner {
       || (/(^|\.)openai\.com$/i.test(url.hostname) && /(?:auth|login|log-in|sign-in)/i.test(url.pathname))) {
       throw new LoginRequiredError();
     }
+    let title = '';
+    try { title = await page.title(); } catch { /* Test adapters may not expose the page title. */ }
+    if (/just a moment|잠시만 기다리십시오|checking your browser|verify you are human/i.test(title)) {
+      throw new BrowserChallengeError();
+    }
     let loginActionVisible = false;
     try {
       loginActionVisible = await page.locator('button, a, [role="button"]').evaluateAll(nodes => nodes.some(node => {
@@ -90,6 +98,7 @@ export class SessionRunner {
     validateHost(page.url(), this.cfg);
     const projectId = new URL(branch.projectUrl).pathname.match(/^\/g\/([^/]+)/)?.[1];
     const conversationSelector = this.cfg.selectors.projectConversationLink;
+    let branchConversationCount = 0;
     if (projectId && conversationSelector) {
       const selector = this.cfg.selectors.showMoreConversations;
       if (selector) {
@@ -101,7 +110,9 @@ export class SessionRunner {
         title: (node.innerText || node.getAttribute('aria-label') || node.getAttribute('title') || '').trim()
       })));
       const prefix = `/g/${projectId}/c/`;
-      const match = links.find(item => item.title.includes(branch.name) && new URL(item.href, page.url()).pathname.startsWith(prefix));
+      const branchLinks = links.filter(item => item.title.includes(branch.name) && new URL(item.href, page.url()).pathname.startsWith(prefix));
+      branchConversationCount = branchLinks.length;
+      const match = branchLinks[0];
       if (match) {
         await page.goto(new URL(match.href, page.url()).href, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await this.requireLoginIfNeeded(page);
@@ -120,6 +131,8 @@ export class SessionRunner {
     try {
       await button.waitFor({ state: 'visible', timeout: 15000 });
     } catch (error) {
+      // Authentication and Cloudflare challenges can appear after DOMContentLoaded.
+      await this.requireLoginIfNeeded(page);
       let actions = [];
       try {
         actions = await page.locator('button, a, [role="button"]').evaluateAll(nodes => nodes
@@ -131,8 +144,28 @@ export class SessionRunner {
           .filter(label => /log\s*in|sign\s*in|sign\s*up|login|로그인|가입|new chat|새\s*채팅/i.test(label))
           .slice(0, 8));
       } catch { /* Keep diagnostics available to non-DOM test adapters. */ }
+      let pageSummary = {};
+      try {
+        pageSummary = await page.evaluate(() => {
+          const text = document.body?.innerText || '';
+          return {
+            title: document.title,
+            ready: document.readyState,
+            bodyChars: text.length,
+            hasLoginText: /log\s*in|sign\s*in|sign\s*up|로그인|가입/i.test(text),
+            hasProjectText: /project|프로젝트/i.test(text),
+            hasNewChatText: /new chat|새\s*채팅/i.test(text),
+            hasLoadingText: /loading|불러오는 중|로딩/i.test(text),
+            hasNetworkErrorText: /network error|connection error|네트워크 오류|연결 오류/i.test(text),
+            hasChallengeText: /captcha|cloudflare|verify you are human|사람인지 확인/i.test(text),
+            anchorCount: document.querySelectorAll('a[href]').length,
+            buttonCount: document.querySelectorAll('button,[role="button"]').length,
+            hasComposer: !!document.querySelector('[contenteditable="true"], textarea')
+          };
+        });
+      } catch { /* Keep diagnostics available to non-DOM test adapters. */ }
       const pagePath = new URL(page.url()).pathname;
-      throw Error(`${error.message} (프로젝트 UI 확인: path=${pagePath}; 브랜치 대화 링크=${actions.filter(x => /브랜치/i.test(x)).length}; 로그인/새 채팅 버튼=${JSON.stringify(actions)})`);
+      throw Error(`${error.message} (프로젝트 UI 확인: path=${pagePath}; 브랜치 대화 링크=${branchConversationCount}; 동작 버튼=${JSON.stringify(actions)}; 페이지 요약=${JSON.stringify(pageSummary)})`);
     }
     await button.click();
     validateHost(page.url(), this.cfg);
@@ -290,10 +323,14 @@ export class SessionRunner {
           record.lastRetryAt = new Date().toISOString();
           this.state.save();
           const base = this.cfg.retryDelayMs || 15000;
-          const delay = failure instanceof LoginRequiredError ? 60000 : Math.min(base * (2 ** Math.min(record.retryCount - 1, 5)), 300000);
-          this.say(branch, failure instanceof LoginRequiredError
+          const waitingForLogin = failure instanceof LoginRequiredError;
+          const waitingForChallenge = failure instanceof BrowserChallengeError;
+          const delay = waitingForLogin || waitingForChallenge ? 60000 : Math.min(base * (2 ** Math.min(record.retryCount - 1, 5)), 300000);
+          this.say(branch, waitingForLogin
             ? `ChatGPT 로그인 대기 중. Brave 창에서 로그인하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
-            : `화면/네트워크 오류 후 ${Math.round(delay / 1000)}초 뒤 재시도 ${record.retryCount}회: ${record.error}`);
+            : waitingForChallenge
+              ? `Cloudflare 보안 확인 대기 중. Brave 창에서 확인을 완료하면 자동 재개합니다 (재시도 ${record.retryCount}회)`
+              : `화면/네트워크 오류 후 ${Math.round(delay / 1000)}초 뒤 재시도 ${record.retryCount}회: ${record.error}`);
           if (!this.stopping) await this.sleep(delay);
         }
       }
