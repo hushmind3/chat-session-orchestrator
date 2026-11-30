@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde_json::{json, Value};
-use std::{fs, fs::OpenOptions, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex};
+use std::{fs, fs::OpenOptions, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex, thread, time::{Duration, Instant}};
 use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -132,25 +132,40 @@ fn start_automation(app: tauri::AppHandle, state: tauri::State<AppState>, login:
 #[tauri::command]
 fn stop_automation(state: tauri::State<AppState>) -> Result<(), String> {
     let mut guard = state.worker.lock().map_err(|e| e.to_string())?;
-    if let Some(child) = guard.as_mut() {
-        #[cfg(unix)] unsafe {
-            // Send SIGINT so the Node runner can stop between turns and close Chromium cleanly.
-            if libc::kill(child.id() as i32, libc::SIGINT) != 0 {
-                return Err("중지 신호 전달에 실패했습니다.".into());
-            }
-        }
-        #[cfg(not(unix))] { child.kill().map_err(|e| e.to_string())?; }
+    if let Some(mut child) = guard.take() {
+        stop_child(&mut child)?;
     }
+    stop_awake(state.inner());
     Ok(())
+}
+
+fn stop_child(child: &mut Child) -> Result<(), String> {
+    if child.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(()); }
+    #[cfg(unix)] unsafe { let _ = libc::kill(child.id() as i32, libc::SIGINT); }
+    #[cfg(not(unix))] { child.kill().map_err(|e| e.to_string())?; }
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(()); }
+        if Instant::now() >= deadline { break; }
+        thread::sleep(Duration::from_millis(100));
+    }
+    child.kill().map_err(|e| e.to_string())?;
+    child.wait().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn stop_awake(state: &AppState) {
+    if let Ok(mut awake) = state.awake.lock() {
+        if let Some(mut child) = awake.take() { let _ = child.kill(); let _ = child.wait(); }
+    }
 }
 
 fn stop_worker(state: &AppState) {
     if let Ok(mut guard) = state.worker.lock() {
-        if let Some(child) = guard.as_mut() {
-            #[cfg(unix)] unsafe { let _ = libc::kill(child.id() as i32, libc::SIGINT); }
-            #[cfg(not(unix))] { let _ = child.kill(); }
-        }
+        if let Some(mut child) = guard.take() { let _ = stop_child(&mut child); }
     }
+    stop_awake(state);
 }
 
 fn read_log_tail(path: &Path, max_lines: usize) -> String {
@@ -205,16 +220,6 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
-            let handle = app.handle().clone();
-            let config_path = ensure_config(&handle).map_err(std::io::Error::other)?;
-            let config = read_json(&config_path).map_err(std::io::Error::other)?;
-            if config.get("autoStart").and_then(Value::as_bool).unwrap_or(false) {
-                let state = app.state::<AppState>();
-                start_worker(&handle, &state, false).map_err(std::io::Error::other)?;
-            }
-            Ok(())
-        })
         .invoke_handler(tauri::generate_handler![load_config, save_config, start_automation, stop_automation, get_status, check_for_update, install_update])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {

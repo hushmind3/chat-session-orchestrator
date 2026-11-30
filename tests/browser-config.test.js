@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { resolveBrowserExecutable, resolveBrowserUserDataDir } from '../src/index.js';
+import { connectBrowserOverCDP } from '../src/browser-cdp.js';
 
 test('Brave를 우선 사용하는 Mac 실행 경로를 찾음', () => {
   const home = '/Users/example';
@@ -23,4 +24,23 @@ test('기존 브라우저 프로필을 요청했으나 없으면 새 폴더를 �
   assert.equal(resolveBrowserUserDataDir({ userDataDir: 'system' }, {
     platform: 'darwin', home: '/missing', exists: () => false
   }), null);
+});
+
+test('Chrome CDP 연결은 기존 기본 컨텍스트를 쓰고 연결만 끊음', async () => {
+  let disconnected = false;
+  const context = { close() { throw Error('기존 Chrome 컨텍스트를 닫으면 안 됩니다.'); } };
+  const browser = { contexts: () => [context], close: async () => { disconnected = true; } };
+  const session = await connectBrowserOverCDP({ connectOverCDP: async endpoint => {
+    assert.equal(endpoint, 'http://127.0.0.1:9222');
+    return browser;
+  } }, 'http://127.0.0.1:9222');
+  assert.equal(session.context, context);
+  assert.equal(disconnected, false);
+  await session.close();
+  assert.equal(disconnected, true);
+});
+
+test('Chrome CDP 연결은 원격 주소를 거부하고 연결 실패를 알기 쉽게 설명', async () => {
+  await assert.rejects(() => connectBrowserOverCDP({}, 'https://example.com:9222'), /localhost 주소만 허용/);
+  await assert.rejects(() => connectBrowserOverCDP({ connectOverCDP: async () => { throw Error('ECONNREFUSED'); } }, 'http://127.0.0.1:9222'), /Chrome에서 원격 디버깅을 켠 뒤 다시 시작하세요.*ECONNREFUSED/);
 });

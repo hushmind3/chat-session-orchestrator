@@ -17,6 +17,7 @@ const setBusy = (value) => {
 function drawConfig(c) {
   cfg = c;
   $('projectUrl').value = c.branches?.[0]?.projectUrl?.includes('REPLACE_ME') ? '' : (c.branches?.[0]?.projectUrl || '');
+  $('browserEndpoint').value = c.browser?.remoteDebuggingEndpoint || '';
   $('maxMessages').value = c.maxMessagesPerChat ?? 0;
   $('maxTurns').value = c.maxTurnsPerBranch ?? 12;
   $('autoSend').checked = !c.dryRun;
@@ -33,6 +34,8 @@ function getConfigFromForm() {
   if (!Number.isInteger(maxTurnsPerBranch) || maxTurnsPerBranch < 0) throw Error('반복 횟수는 0 이상 정수여야 합니다.');
   value.maxMessagesPerChat = maxMessagesPerChat;
   value.maxTurnsPerBranch = maxTurnsPerBranch;
+  value.browser ||= {};
+  value.browser.remoteDebuggingEndpoint = $('browserEndpoint').value.trim();
   value.dryRun = !$('autoSend').checked;
   value.autoStart = $('autoStart').checked;
   value.branches.forEach((branch) => {

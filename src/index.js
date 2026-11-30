@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { FileState, SessionRunner, validateConfig } from './orchestrator.js';
+import { connectBrowserOverCDP } from './browser-cdp.js';
 
 export function resolveBrowserExecutable(browser, { platform = process.platform, home = process.env.HOME || '', exists = fs.existsSync } = {}) {
   if (browser.executablePath) return browser.executablePath;
@@ -41,15 +42,21 @@ export async function main() {
   const loginOnly = process.argv.includes('--login');
   if (!loginOnly) validateConfig(cfg);
   const { chromium } = await import('playwright');
-  const executablePath = resolveBrowserExecutable(browser);
-  if (browser.channel === 'brave' && !executablePath) throw Error('Brave Browser를 찾지 못했습니다. Brave를 설치하거나 browser.executablePath를 설정하세요.');
-  const userDataDir = resolveBrowserUserDataDir(browser, { root });
-  if (!userDataDir) throw Error('기존 Brave 프로필을 찾지 못했습니다. Brave를 한 번 실행한 뒤 다시 시도하세요.');
-  const context = await chromium.launchPersistentContext(userDataDir, {
-    ...(executablePath ? { executablePath } : browser.channel && browser.channel !== 'brave' ? { channel: browser.channel } : {}),
-    headless: loginOnly ? false : cfg.browser?.headless === true,
-    viewport: { width: 1360, height: 900 }
-  });
+  const attached = browser.remoteDebuggingEndpoint
+    ? await connectBrowserOverCDP(chromium, browser.remoteDebuggingEndpoint)
+    : null;
+  let context = attached?.context;
+  if (!attached) {
+    const executablePath = resolveBrowserExecutable(browser);
+    if (browser.channel === 'brave' && !executablePath) throw Error('Brave Browser를 찾지 못했습니다. Brave를 설치하거나 browser.executablePath를 설정하세요.');
+    const userDataDir = resolveBrowserUserDataDir(browser, { root });
+    if (!userDataDir) throw Error('기존 Brave 프로필을 찾지 못했습니다. Brave를 한 번 실행한 뒤 다시 시도하세요.');
+    context = await chromium.launchPersistentContext(userDataDir, {
+      ...(executablePath ? { executablePath } : browser.channel && browser.channel !== 'brave' ? { channel: browser.channel } : {}),
+      headless: loginOnly ? false : cfg.browser?.headless === true,
+      viewport: { width: 1360, height: 900 }
+    });
+  }
   let stopLogin;
   let runner;
   const stop = () => { if (runner) runner.stopping = true; if (stopLogin) stopLogin(); };
@@ -66,7 +73,10 @@ export async function main() {
     }
     runner = new SessionRunner({ cfg, context, state: new FileState(path.join(root, 'state', 'session-state.json')) });
     await runner.run();
-  } finally { await context.close(); }
+  } finally {
+    if (attached) await attached.close();
+    else await context.close();
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
